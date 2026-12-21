@@ -1,0 +1,136 @@
+# CallScribe
+
+A small macOS menu bar app that records your calls and transcribes them on your Mac.
+
+It captures the call app's audio inside macOS with a Core Audio process tap, before the audio
+reaches your headphones, so it works with AirPods and other headsets. Your microphone is recorded
+to a separate track. After the call, [WhisperKit](https://github.com/argmaxinc/WhisperKit)
+transcribes both tracks locally and merges them by time into a Markdown transcript with
+two speakers: you and the other side. Nothing is uploaded anywhere.
+
+## Why
+
+Recording a call on a Mac usually means a virtual audio device (BlackHole, an aggregate device)
+and hoping the recorder reads the right channels. With headphones, a room mic hears nothing from
+the other side. macOS 14.4 added process taps: an app can read another app's audio output
+directly. CallScribe uses that.
+
+## Features
+
+- Auto-record: starts when an allowlisted call app holds the microphone for 3 s, stops about 20 s
+  after it lets go. Manual start and stop from the menu too.
+- Allowlist (editable): Chrome, Slack, Teams, Zoom, WhatsApp, FaceTime, Arc, Brave, Safari.
+  Chrome's audio runs in `com.google.Chrome.helper` processes; every process whose bundle ID
+  starts with the app's ID is tapped. Safari's audio runs in `com.apple.WebKit.GPU`, which
+  every WebKit app shares, so only the one named "Safari Graphics and Media" counts.
+- Dictation apps that also hold the mic (for example Superwhisper) are ignored.
+- Microphone track survives device changes: when AirPods connect mid-call a new mic segment
+  starts, and each segment keeps its start time.
+- Local transcription with WhisperKit, model `large-v3-v20240930_turbo_632MB` by default
+  (falls back to WhisperKit's default model). Models are stored in
+  `~/Library/Application Support/CallScribe/Models`.
+- Output per call in `~/Library/Application Support/CallScribe/Recordings/<stamp>-<app>/`:
+  `call.m4a` (the other side), `mic-N.m4a` (you), `session.json`, `transcript.md`.
+- Optional notes folder (for example an Obsidian vault): a note with YAML frontmatter, a file
+  name template, tags and extra frontmatter lines, all set in Settings.
+- Start at login.
+
+## Requirements
+
+- macOS 14.4 or later (process taps)
+- Xcode 15.3 or later (Swift 5.10 toolchain) to build
+- Apple silicon recommended for WhisperKit speed
+
+## Build and install
+
+```sh
+git clone https://github.com/cafesean/callscribe.git
+cd callscribe
+scripts/build-app.sh --install
+open /Applications/CallScribe.app
+```
+
+`build-app.sh` builds with SwiftPM, assembles `dist/CallScribe.app`, copies SwiftPM resource
+bundles, and signs it. Sign with a stable identity so macOS keeps the permissions across
+rebuilds: set `CALLSCRIBE_SIGN_IDENTITY` to a codesigning identity name or SHA-1, or let the
+script pick the first "Apple Development" identity in your keychain. An ad hoc signature works
+but macOS asks for permissions again after every build.
+
+## Permissions
+
+On first use macOS asks for two permissions:
+
+| Permission | Why | Where to change it |
+|---|---|---|
+| Microphone | your side of the call | System Settings → Privacy & Security → Microphone |
+| System audio recording | the call app's audio (process tap) | System Settings → Privacy & Security → Screen & System Audio Recording → System Audio Recording Only |
+
+If the system-audio permission is denied, the tap records silence and the transcript has only
+your side.
+
+## Settings
+
+| Setting | Default | Meaning |
+|---|---|---|
+| Your name | `Me` | speaker label for the mic track |
+| Other side | `Them` | speaker label for the call track |
+| Notes folder | empty (off) | where to write a note per call |
+| Note file name | `{date} {app} call {time}` | tokens `{date}` (yyyy-MM-dd), `{time}` (HHmm), `{app}` |
+| Note tags | `call` | comma separated, written to frontmatter `tags` |
+| Extra frontmatter | empty | YAML lines added to every note |
+| Model | `large-v3-v20240930_turbo_632MB` | any WhisperKit model name |
+| Language | `en` | empty = detect |
+| Call apps | see above | bundle IDs, one per line |
+| Ignore | `hyperwhisper`, `superwhisper` | name or bundle ID fragments |
+| Start after / stop after | 3 s / 20 s | auto-record timing |
+
+Settings are plain user defaults, so they can be scripted:
+
+```sh
+defaults write io.github.cafesean.CallScribe notesFolder "$HOME/Notes"
+defaults write io.github.cafesean.CallScribe noteFrontmatter 'categories: ["[[Meetings]]"]'
+```
+
+## Command line
+
+```sh
+APP=/Applications/CallScribe.app/Contents/MacOS/CallScribe
+$APP --list                     # audio process objects and their input/output state
+open -W --stdout /dev/stdout -a CallScribe --args --test 10   # 10 s global tap + mic, then transcribe
+$APP --transcribe <folder>      # transcribe a recording folder again
+```
+
+Run `--test` through `open` so the permission prompts belong to CallScribe rather than your
+terminal. A quick end-to-end check: start `--test 10`, then run `say "this is a call recorder test"`;
+the sentence appears under the other side's label in the printed transcript.
+
+## Known limits
+
+- On speakers (no headphones) the microphone also hears the other side, so their words can
+  show up under your name as well. There is no echo cancellation across apps.
+- A Chrome tap captures every Chrome tab's audio, not only the call tab.
+- The tap is created when recording starts. A helper process the call app starts later in the
+  call is not added.
+- If your default input is a multi-channel aggregate device, the mic track mixes all of its
+  channels. Pick a real microphone as the system input.
+- iOS is out of scope: iOS does not let one app capture another app's audio.
+
+## How it works
+
+1. Every 2 s, CallScribe reads `kAudioHardwarePropertyProcessObjectList` and, for each process
+   object, `kAudioProcessPropertyIsRunningInput`, `kAudioProcessPropertyBundleID` and
+   `kAudioProcessPropertyPID`.
+2. When a call starts it creates `CATapDescription(monoMixdownOfProcesses:)` for the app's
+   process objects (or `monoGlobalTapButExcludeProcesses` for manual recordings), adds the tap
+   to a private aggregate device (`kAudioAggregateDeviceTapListKey`, drift compensation on,
+   tap auto-start), and writes the I/O proc's buffers to AAC mono at 64 kbps.
+3. `AVAudioEngine` records the microphone to its own AAC file, starting a new segment on
+   `AVAudioEngineConfigurationChange`.
+4. After the call, WhisperKit transcribes each track; segments are placed on one timeline from
+   each track's wall-clock start time and labelled by track.
+
+Process tap code follows the approach in [insidegui/AudioCap](https://github.com/insidegui/AudioCap).
+
+## License
+
+MIT, see [LICENSE](LICENSE).

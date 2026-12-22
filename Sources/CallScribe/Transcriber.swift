@@ -1,5 +1,4 @@
 import AVFoundation
-import CTranscribe
 import Foundation
 
 struct TranscriptLine {
@@ -53,41 +52,17 @@ enum SpeechModel {
     }
 }
 
-/// Local transcription with transcribe.cpp (Metal on Apple silicon).
-actor Transcriber {
+/// Call transcription: each track is decoded, cut into chunks at silence and every chunk runs
+/// through SpeechEngine with call priority, so dictation never waits for more than one chunk
+/// (spec p1-dictation Part 3, "One model, one compute queue").
+struct Transcriber: Sendable {
     static let shared = Transcriber()
 
     /// Peak below this is treated as silence, so the model is not asked to invent words.
-    private let silencePeak: Float = 0.0005
-    /// transcribe.cpp takes mono float PCM at this rate.
-    static let modelRate: Double = 16000
+    static let silencePeak: Float = 0.0005
+    static let modelRate: Double = SpeechEngine.sampleRate
 
-    private var session: OpaquePointer?
-    private var loadedPath: String?
-
-    private func open(log: @Sendable (String) -> Void) async throws -> OpaquePointer {
-        let url = try await SpeechModel.resolve(log: log)
-        if let session, loadedPath == url.path { return session }
-        if let session { transcribe_session_free(session) }
-        session = nil
-        log("loading model \(url.lastPathComponent)")
-        var opened: OpaquePointer?
-        let status = transcribe_open(url.path, nil, nil, &opened)
-        guard status == TRANSCRIBE_OK, let opened else {
-            throw CallScribeError("Loading \(url.lastPathComponent) failed: \(String(cString: transcribe_status_string(Int32(status.rawValue))))")
-        }
-        session = opened
-        loadedPath = url.path
-        return opened
-    }
-
-    /// Frees the model. Call before the process exits: ggml's Metal device asserts when it is torn
-    /// down at exit with a session still open.
-    func close() {
-        if let session { transcribe_session_free(session) }
-        session = nil
-        loadedPath = nil
-    }
+    var engine: SpeechEngine = .shared
 
     /// Decodes an audio file to mono float samples at 16 kHz.
     static func samples(of url: URL) throws -> [Float] {
@@ -131,45 +106,37 @@ actor Transcriber {
         return result
     }
 
-    /// One track's segments, with times in seconds from the start of the track.
-    private func run(_ session: OpaquePointer, pcm: [Float]) throws -> [(start: Double, end: Double, text: String)] {
-        var params = transcribe_run_params()
-        transcribe_run_params_init(&params)
-        params.timestamps = TRANSCRIBE_TIMESTAMPS_AUTO
-        let status = pcm.withUnsafeBufferPointer { buf in
-            transcribe_run(session, buf.baseAddress, Int32(buf.count), &params)
+    /// One track's segments, with times in seconds from the start of the track. Silent chunks are
+    /// skipped (checked on the samples actually sent); from a chunk that overlaps the one before,
+    /// only words starting at or after the cut are kept.
+    func transcribe(track pcm: [Float], log: @Sendable (String) -> Void = { _ in }) async throws -> [Segment] {
+        let chunks = CallChunker.plan(pcm)
+        if chunks.count > 1 { log("\(chunks.count) chunks: \(CallChunker.describe(chunks))") }
+        var result: [Segment] = []
+        for chunk in chunks {
+            let slice = Array(pcm[chunk.range])
+            guard CallChunker.peak(slice) >= Self.silencePeak else {
+                log(String(format: "chunk at %.1f s: silent, skipped", Double(chunk.range.lowerBound) / Self.modelRate))
+                continue
+            }
+            let offset = Double(chunk.range.lowerBound) / Self.modelRate
+            let keepFrom = Double(chunk.keepFrom - chunk.range.lowerBound) / Self.modelRate
+            for segment in try await engine.transcribe(slice, priority: .call, keepFrom: keepFrom) {
+                result.append(Segment(start: offset + segment.start, end: offset + segment.end, text: segment.text))
+            }
         }
-        guard status == TRANSCRIBE_OK else {
-            throw CallScribeError("Transcription failed: \(String(cString: transcribe_status_string(Int32(status.rawValue))))")
-        }
-        var segments: [(Double, Double, String)] = []
-        let count = transcribe_n_segments(session)
-        for i in 0 ..< count {
-            var segment = transcribe_segment()
-            transcribe_segment_init(&segment)
-            guard transcribe_get_segment(session, i, &segment) == TRANSCRIBE_OK, let text = segment.text else { continue }
-            segments.append((Double(segment.t0_ms) / 1000, Double(segment.t1_ms) / 1000, String(cString: text)))
-        }
-        if segments.isEmpty, let full = transcribe_full_text(session) {
-            segments.append((0, Double(pcm.count) / Self.modelRate, String(cString: full)))
-        }
-        return segments
+        return result
     }
 
     func transcribe(folder: URL, meta: SessionMeta, log: @escaping @Sendable (String) -> Void) async throws -> [TranscriptLine] {
-        let session = try await open(log: log)
+        await SpeechEngine.shared.reloadIfModelChanged()
         var lines: [TranscriptLine] = []
-        func track(_ file: String, speaker: String, offset: TimeInterval, peak: Float) throws {
+        func track(_ file: String, speaker: String, offset: TimeInterval) async throws {
             let url = folder.appendingPathComponent(file)
             guard FileManager.default.fileExists(atPath: url.path) else { return }
-            guard peak >= silencePeak else {
-                log("\(file): silent (peak \(peak)), skipped")
-                return
-            }
             log("transcribing \(file) as \(speaker)")
             let pcm = try Self.samples(of: url)
-            guard !pcm.isEmpty else { return }
-            for segment in try run(session, pcm: pcm) {
+            for segment in try await transcribe(track: pcm, log: log) {
                 let text = Self.clean(segment.text)
                 guard !text.isEmpty else { continue }
                 lines.append(TranscriptLine(
@@ -179,15 +146,121 @@ actor Transcriber {
         }
 
         if let callStart = meta.callStart {
-            try track(meta.callFile, speaker: meta.theirName, offset: callStart.timeIntervalSince(meta.started), peak: meta.callPeak)
+            try await track(meta.callFile, speaker: meta.theirName, offset: callStart.timeIntervalSince(meta.started))
         }
         for segment in meta.micSegments {
-            try track(segment.file, speaker: meta.myName, offset: segment.start.timeIntervalSince(meta.started), peak: segment.peak)
+            try await track(segment.file, speaker: meta.myName, offset: segment.start.timeIntervalSince(meta.started))
         }
         return lines.sorted { $0.start < $1.start }
     }
 
     static func clean(_ raw: String) -> String {
         raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// Where a call track is cut into compute chunks (spec p1-dictation Part 3). A cut goes in the
+/// middle of the first 0.3 s stretch between 20 s and 40 s into the chunk whose peak is below
+/// -40 dBFS. Without one (continuous speech) the chunk ends at 40 s and the next starts 2 s
+/// earlier; from that later chunk only segments starting after the cut are kept. A remainder of
+/// at most 42 s is one chunk, so a track under 35 s is always one chunk.
+enum CallChunker {
+    struct Chunk: Equatable {
+        /// Samples sent to the model.
+        var range: Range<Int>
+        /// Absolute sample index: segments starting before it belong to the previous chunk.
+        var keepFrom: Int
+    }
+
+    static let searchFrom = 20.0
+    static let searchTo = 40.0
+    static let window = 0.3
+    static let quiet: Float = 0.01 // -40 dBFS
+    static let overlap = 2.0
+    static let maxChunk = 42.0
+    static let hop = 0.01
+
+    static func plan(_ pcm: [Float], rate: Double = SpeechEngine.sampleRate) -> [Chunk] {
+        func samples(_ seconds: Double) -> Int { Int((seconds * rate).rounded()) }
+        let count = pcm.count
+        var chunks: [Chunk] = []
+        var start = 0
+        var keepFrom = 0
+        while start < count {
+            if count - start <= samples(maxChunk) {
+                chunks.append(Chunk(range: start ..< count, keepFrom: keepFrom))
+                break
+            }
+            if let cut = quietCut(pcm, from: start + samples(searchFrom), to: start + samples(searchTo), rate: rate) {
+                chunks.append(Chunk(range: start ..< cut, keepFrom: keepFrom))
+                start = cut
+                keepFrom = cut
+            } else {
+                let cut = start + samples(searchTo)
+                chunks.append(Chunk(range: start ..< cut, keepFrom: keepFrom))
+                start = cut - samples(overlap)
+                keepFrom = cut
+            }
+        }
+        return chunks
+    }
+
+    /// Middle of the first `window` stretch inside [from, to) whose peak is below `quiet`,
+    /// searched in 10 ms steps.
+    static func quietCut(_ pcm: [Float], from: Int, to: Int, rate: Double) -> Int? {
+        let block = max(1, Int((hop * rate).rounded()))
+        let needed = Int((window / hop).rounded())
+        let end = min(to, pcm.count)
+        var run = 0
+        var index = from
+        while index + block <= end {
+            run = peak(pcm[index ..< index + block]) < quiet ? run + 1 : 0
+            if run == needed {
+                let windowStart = index + block - needed * block
+                return windowStart + needed * block / 2
+            }
+            index += block
+        }
+        return nil
+    }
+
+    static func peak<C: Collection>(_ samples: C) -> Float where C.Element == Float {
+        samples.reduce(0) { max($0, abs($1)) }
+    }
+
+    static func describe(_ chunks: [Chunk], rate: Double = SpeechEngine.sampleRate) -> String {
+        chunks.map { String(format: "%.2f-%.2f", Double($0.range.lowerBound) / rate, Double($0.range.upperBound) / rate) }
+            .joined(separator: ", ")
+    }
+
+    /// Checks the cut rules on synthetic tracks; returns one line per failure (empty = pass).
+    static func selfCheck() -> [String] {
+        let rate = SpeechEngine.sampleRate
+        func tone(_ seconds: Double) -> [Float] { (0 ..< Int(seconds * rate)).map { 0.3 * sin(Float($0) * 0.07) } }
+        func silence(_ seconds: Double) -> [Float] { [Float](repeating: 0, count: Int(seconds * rate)) }
+        func secs(_ chunks: [Chunk]) -> [(Double, Double, Double)] {
+            chunks.map { (Double($0.range.lowerBound) / rate, Double($0.range.upperBound) / rate, Double($0.keepFrom) / rate) }
+        }
+        var failures: [String] = []
+        func expect(_ name: String, _ got: [Chunk], _ want: [(Double, Double, Double)]) {
+            let have = secs(got)
+            let ok = have.count == want.count && zip(have, want).allSatisfy {
+                abs($0.0 - $1.0) < 0.02 && abs($0.1 - $1.1) < 0.02 && abs($0.2 - $1.2) < 0.02
+            }
+            if !ok { failures.append("\(name): got \(have), want \(want)") }
+        }
+        expect("short track is one chunk", plan(tone(34)), [(0, 34, 0)])
+        expect("empty track has no chunk", plan([]), [])
+        expect("42 s is one chunk", plan(tone(42)), [(0, 42, 0)])
+        // Continuous speech: 40 s chunks, next starts 2 s earlier, keeps from the cut.
+        expect("continuous 100 s", plan(tone(100)), [(0, 40, 0), (38, 78, 40), (76, 100, 78)])
+        // A 1 s pause at 25 s: cut in the middle of the first quiet 0.3 s (25.00-25.30 -> 25.15).
+        expect("pause at 25 s", plan(tone(25) + silence(1) + tone(40)), [(0, 25.15, 0), (25.15, 66, 25.15)])
+        // A pause before 20 s is not a cut point; one at 30 s is.
+        expect("pause at 10 s ignored", plan(tone(10) + silence(1) + tone(19) + silence(1) + tone(30)),
+               [(0, 30.15, 0), (30.15, 61, 30.15)])
+        // A 0.2 s gap is too short to cut.
+        expect("0.2 s gap too short", plan(tone(25) + silence(0.2) + tone(55)), [(0, 40, 0), (38, 78, 40), (76, 80.2, 78)])
+        return failures
     }
 }

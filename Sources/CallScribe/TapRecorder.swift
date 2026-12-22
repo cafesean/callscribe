@@ -43,6 +43,11 @@ final class TapRecorder {
     private var lastCallback: Date?
     private var bufferCount: UInt32 = 0
     private var callbacks = 0
+    /// Host time (seconds) where the next buffer should start; a later buffer means the tap
+    /// skipped a silent stretch, which is filled with silence so the file keeps wall-clock time.
+    private var expectedNext: Double?
+    private var gapSeconds: Double = 0
+    private var gapCount = 0
     private var events: [String] = []
     private var lastError: String?
     private let queue = DispatchQueue(label: "callscribe.tap", qos: .userInitiated)
@@ -129,8 +134,8 @@ final class TapRecorder {
                 rateListener = listener
             }
 
-            err = AudioDeviceCreateIOProcIDWithBlock(&procID, aggregateDevice, queue) { [weak self] _, inputData, _, _, _ in
-                self?.write(inputData)
+            err = AudioDeviceCreateIOProcIDWithBlock(&procID, aggregateDevice, queue) { [weak self] _, inputData, inputTime, _, _ in
+                self?.write(inputData, at: inputTime.pointee)
             }
             guard err == noErr else { throw CallScribeError("Creating the device I/O proc", err) }
 
@@ -154,7 +159,7 @@ final class TapRecorder {
     }
 
     /// Runs on `queue`, called by the HAL for each I/O cycle.
-    private func write(_ data: UnsafePointer<AudioBufferList>) {
+    private func write(_ data: UnsafePointer<AudioBufferList>, at time: AudioTimeStamp) {
         guard let file else { return }
         callbacks += 1
         let list = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: data))
@@ -173,7 +178,15 @@ final class TapRecorder {
         if startDate == nil {
             startDate = now.addingTimeInterval(-Double(input.frameLength) / format.sampleRate)
         }
+        let hostValid = time.mFlags.contains(.hostTimeValid)
+        let bufferTime = hostValid ? Double(AudioConvertHostTimeToNanos(time.mHostTime)) / 1e9 : nil
         do {
+            if let bufferTime, let expectedNext, bufferTime - expectedNext > 0.05 {
+                try writeSilence(seconds: bufferTime - expectedNext, to: file)
+            }
+            if let bufferTime {
+                expectedNext = bufferTime + Double(input.frameLength) / format.sampleRate
+            }
             let buffer: AVAudioPCMBuffer
             if format == file.processingFormat {
                 buffer = input
@@ -190,6 +203,25 @@ final class TapRecorder {
             levelLock.unlock()
         } catch {
             lastError = error.localizedDescription
+        }
+    }
+
+    /// Fills a stretch the tap skipped (nothing playing) so call.m4a stays on wall-clock time.
+    private func writeSilence(seconds: Double, to file: AVAudioFile) throws {
+        gapSeconds += seconds
+        gapCount += 1
+        var remaining = AVAudioFrameCount((seconds * file.processingFormat.sampleRate).rounded())
+        let chunk: AVAudioFrameCount = 48000
+        while remaining > 0 {
+            let n = min(chunk, remaining)
+            guard let silence = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: n) else { return }
+            silence.frameLength = n
+            if let data = silence.floatChannelData {
+                for c in 0 ..< Int(silence.format.channelCount) { data[c].update(repeating: 0, count: Int(n)) }
+            }
+            try file.write(from: silence)
+            framesWritten += AVAudioFramePosition(n)
+            remaining -= n
         }
     }
 
@@ -270,6 +302,9 @@ final class TapRecorder {
                 if seconds > 1 {
                     line += ", measured \(Int(Double(deviceFrames) / seconds)) frames/s"
                 }
+            }
+            if gapCount > 0 {
+                line += String(format: ", filled %.1f s of silence in %d gap(s)", gapSeconds, gapCount)
             }
             lines.insert(line, at: 0)
             return lines

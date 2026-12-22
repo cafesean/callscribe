@@ -111,7 +111,7 @@ final class TapRecorder {
                 AVFormatIDKey: kAudioFormatMPEG4AAC,
                 AVSampleRateKey: sampleRate,
                 AVNumberOfChannelsKey: 1,
-                AVEncoderBitRateKey: 64000,
+                AVEncoderBitRateKey: aacBitRate(sampleRate),
             ]
             file = try AVAudioFile(
                 forWriting: fileURL, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false

@@ -1,5 +1,11 @@
 import Foundation
 
+/// AAC bit rate the encoder accepts at this sample rate: 64 kbps fails below 24 kHz
+/// (AirPods microphones run at 16 kHz in call mode).
+func aacBitRate(_ sampleRate: Double) -> Int {
+    sampleRate >= 24000 ? 64000 : 32000
+}
+
 /// Turns a peak sample into a short text meter for the menu and the CLI.
 enum Meter {
     static let bars = Array("▁▂▃▄▅▆▇█")

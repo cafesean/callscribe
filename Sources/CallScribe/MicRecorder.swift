@@ -66,7 +66,7 @@ final class MicRecorder {
             AVFormatIDKey: kAudioFormatMPEG4AAC,
             AVSampleRateKey: inputFormat.sampleRate,
             AVNumberOfChannelsKey: 1,
-            AVEncoderBitRateKey: 64000,
+            AVEncoderBitRateKey: aacBitRate(inputFormat.sampleRate),
         ]
         let output = try AVAudioFile(
             forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false

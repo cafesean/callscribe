@@ -37,8 +37,10 @@ final class RecordingSession {
     private let target: TapRecorder.Target
     private let tap = TapRecorder()
     private var mic: MicRecorder?
+    private let clockDevice: String?
 
-    init(appName: String, bundleID: String?, target: TapRecorder.Target) throws {
+    init(appName: String, bundleID: String?, target: TapRecorder.Target, clockDevice: String? = nil) throws {
+        self.clockDevice = clockDevice
         let started = Date()
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -55,8 +57,8 @@ final class RecordingSession {
 
     func start(log: (String) -> Void) {
         do {
-            try tap.start(target: target, fileURL: folder.appendingPathComponent(meta.callFile))
-            log("call audio: tap running at \(Int(tap.sampleRate)) Hz")
+            try tap.start(target: target, fileURL: folder.appendingPathComponent(meta.callFile), clockDeviceUID: clockDevice)
+            log("call audio: clock \(tap.clockDeviceName) at \(Int(tap.deviceRate)) Hz, file \(Int(tap.sampleRate)) Hz")
         } catch {
             meta.notes.append("call audio not recorded: \(error.localizedDescription)")
             log("call audio not recorded: \(error.localizedDescription)")
@@ -81,6 +83,7 @@ final class RecordingSession {
         meta.callStart = tap.startDate
         meta.callPeak = tap.peak
         meta.micSegments = mic?.segments ?? []
+        meta.notes.append(contentsOf: tap.clockReport)
         if let err = tap.writeError { meta.notes.append("call audio write error: \(err)") }
         meta.notes.append(contentsOf: mic?.log ?? [])
         if tap.startDate == nil {
@@ -91,4 +94,13 @@ final class RecordingSession {
     }
 
     var callFrames: Int64 { tap.framesWritten }
+
+    /// Loudest call and mic samples since the last read; nil when that track is not recording.
+    func takeLevels() -> (call: Float, mic: Float?) {
+        (tap.takeLevel(), mic?.takeLevel())
+    }
+
+    var micInputName: String { mic?.inputName ?? "" }
+    var micIsAggregate: Bool { mic?.inputIsAggregate ?? false }
+    var micRecording: Bool { mic != nil }
 }

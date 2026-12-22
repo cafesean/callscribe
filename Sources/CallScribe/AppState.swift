@@ -66,6 +66,15 @@ final class AppState: ObservableObject {
     @Published private(set) var transcribing = 0
     @Published private(set) var message = "Idle"
     @Published private(set) var lastTranscript: URL?
+    /// Rolling level history while recording (newest last), shown as live meters.
+    @Published private(set) var callLevels: [Float] = []
+    @Published private(set) var micLevels: [Float] = []
+    /// Set when your side of the call is not being heard.
+    @Published private(set) var micWarning: String?
+    private var meterTimer: Timer?
+    private var micHeardAt: Date?
+    private var recordingSince: Date?
+    static let meterLength = 16
 
     private var session: RecordingSession?
     /// Bundle ID of the app that started an automatic recording; nil for a manual one.
@@ -142,6 +151,7 @@ final class AppState: ObservableObject {
             new.start { NSLog("CallScribe: \($0)") }
             session = new
             autoBase = auto
+            startMeters(new)
             lastSeen = Date()
             recordingApp = app
         } catch {
@@ -154,6 +164,7 @@ final class AppState: ObservableObject {
     func stop() {
         guard let current = session else { return }
         current.stop()
+        stopMeters()
         session = nil
         autoBase = nil
         recordingApp = nil
@@ -183,6 +194,40 @@ final class AppState: ObservableObject {
     private func failed(_ error: Error) {
         transcribing -= 1
         message = "Transcription failed: \(error.localizedDescription)"
+    }
+
+    private func startMeters(_ session: RecordingSession) {
+        callLevels = []
+        micLevels = []
+        micWarning = nil
+        micHeardAt = nil
+        recordingSince = Date()
+        micWarning = MicCheck.warning(inputName: session.micInputName, isAggregate: session.micIsAggregate, silentFor: 0)
+        meterTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.meterTick() }
+        }
+    }
+
+    private func meterTick() {
+        guard let session else { return }
+        let levels = session.takeLevels()
+        callLevels = Array((callLevels + [levels.call]).suffix(Self.meterLength))
+        micLevels = Array((micLevels + [levels.mic ?? 0]).suffix(Self.meterLength))
+        let now = Date()
+        if (levels.mic ?? 0) >= Meter.silence { micHeardAt = now }
+        let since = micHeardAt ?? recordingSince ?? now
+        micWarning = MicCheck.warning(
+            inputName: session.micInputName, isAggregate: session.micIsAggregate,
+            silentFor: now.timeIntervalSince(since)
+        )
+    }
+
+    private func stopMeters() {
+        meterTimer?.invalidate()
+        meterTimer = nil
+        callLevels = []
+        micLevels = []
+        micWarning = nil
     }
 
     func openLastTranscript() {

@@ -14,6 +14,7 @@ enum CLI {
       CallScribe                  run the menu bar app
       CallScribe --list           print Core Audio process objects and their input/output state
       CallScribe --test <secs>    record a global tap + mic for <secs>, then transcribe
+                  [--clock-device <name|uid>]  clock the call audio from this device (default: output)
       CallScribe --transcribe <folder>   transcribe an existing recording folder again
     """
 
@@ -44,19 +45,43 @@ enum CLI {
     }
 
     @MainActor
-    static func test(seconds: Double) async -> Int32 {
+    static func test(seconds: Double, clockDevice: String?) async -> Int32 {
         Prefs.register()
         let granted = await AVCaptureDevice.requestAccess(for: .audio)
         say("mic permission: \(granted ? "granted" : "denied")")
         do {
             let session = try RecordingSession(
-                appName: "Test", bundleID: nil, target: .globalExcluding(CallDetector.selfExclusion())
+                appName: "Test", bundleID: nil, target: .globalExcluding(CallDetector.selfExclusion()),
+                clockDevice: clockDevice
             )
             session.start { say($0) }
             say("recording \(Int(seconds)) s into \(session.folder.path)")
-            try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            let began = Date()
+            var micHeard = began
+            var warned = false
+            for second in 1 ... max(1, Int(seconds)) {
+                try await Task.sleep(nanoseconds: 1_000_000_000)
+                let levels = session.takeLevels()
+                if (levels.mic ?? 0) >= Meter.silence { micHeard = Date() }
+                say("t=\(second)s call \(Meter.bar(levels.call)) mic \(levels.mic.map(Meter.bar) ?? "-")")
+                let warning = MicCheck.warning(
+                    inputName: session.micInputName, isAggregate: session.micIsAggregate,
+                    silentFor: Date().timeIntervalSince(micHeard)
+                )
+                if let warning, !warned {
+                    say("menu warning: \(warning)")
+                    warned = true
+                }
+            }
             let meta = session.stop()
+            let wall = Date().timeIntervalSince(began)
+            for note in meta.notes { say(note) }
             say("call track: \(session.callFrames) frames, peak \(meta.callPeak)")
+            let callURL = session.folder.appendingPathComponent(meta.callFile)
+            if let audio = try? AVAudioFile(forReading: callURL) {
+                let length = Double(audio.length) / audio.fileFormat.sampleRate
+                say(String(format: "call.m4a: %.1f s of audio at %d Hz for %.1f s of wall clock", length, Int(audio.fileFormat.sampleRate), wall))
+            }
             for segment in meta.micSegments {
                 say("mic track: \(segment.file), peak \(segment.peak)")
             }
@@ -102,7 +127,9 @@ if args.contains("--help") || args.contains("-h") {
     Task { @MainActor in
         let code: Int32
         if args.contains("--test") {
-            code = await CLI.test(seconds: Double(value(after: "--test") ?? "10") ?? 10)
+            code = await CLI.test(
+                seconds: Double(value(after: "--test") ?? "10") ?? 10, clockDevice: value(after: "--clock-device")
+            )
         } else if let path = value(after: "--transcribe") {
             code = await CLI.transcribe(folder: URL(fileURLWithPath: (path as NSString).expandingTildeInPath))
         } else {

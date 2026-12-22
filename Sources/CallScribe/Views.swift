@@ -8,7 +8,14 @@ struct CallScribeApp: App {
         MenuBarExtra {
             MenuContent().environmentObject(state)
         } label: {
-            Image(systemName: state.isRecording ? "record.circle.fill" : (state.transcribing > 0 ? "ellipsis.circle" : "waveform"))
+            if state.isRecording {
+                // Live proof that sound is arriving: the last call and mic levels.
+                let call = Meter.bar(state.callLevels.last ?? 0)
+                let mic = Meter.bar(state.micLevels.last ?? 0)
+                Text("\(state.micWarning == nil ? "●" : "⚠︎") \(call)\(mic)")
+            } else {
+                Image(systemName: state.transcribing > 0 ? "ellipsis.circle" : "waveform")
+            }
         }
         Settings {
             SettingsView()
@@ -23,6 +30,15 @@ struct MenuContent: View {
 
     var body: some View {
         Text(state.statusLine)
+        if state.isRecording {
+            Text("Call  \(Meter.strip(state.callLevels))")
+                .font(.system(.body, design: .monospaced))
+            Text("Mic   \(Meter.strip(state.micLevels))")
+                .font(.system(.body, design: .monospaced))
+            if let warning = state.micWarning {
+                Text("⚠︎ \(warning)")
+            }
+        }
         Divider()
         if state.isRecording {
             Button("Stop Recording") { state.stop() }

@@ -103,10 +103,42 @@ enum CA {
         return object
     }
 
+    /// The device calls play through. Not `DefaultSystemOutputDevice`, which is the alert-sound
+    /// device and can be a different (virtual) device.
     static func defaultOutputDeviceUID() throws -> String {
-        let device: AudioDeviceID = try read(system, kAudioHardwarePropertyDefaultSystemOutputDevice, initial: unknown)
+        let device: AudioDeviceID = try read(system, kAudioHardwarePropertyDefaultOutputDevice, initial: unknown)
         guard device != unknown else { throw CallScribeError("No default output device") }
         return try readString(device, kAudioDevicePropertyDeviceUID)
+    }
+
+    static func defaultInputDevice() -> AudioDeviceID? {
+        let device: AudioDeviceID = (try? read(system, kAudioHardwarePropertyDefaultInputDevice, initial: unknown)) ?? unknown
+        return device == unknown ? nil : device
+    }
+
+    static func nominalRate(_ device: AudioObjectID) -> Double? {
+        guard device != unknown,
+              let rate: Float64 = try? read(device, kAudioDevicePropertyNominalSampleRate, initial: Float64(0)),
+              rate > 0
+        else { return nil }
+        return rate
+    }
+
+    static func transportType(_ device: AudioDeviceID) -> UInt32 {
+        (try? read(device, kAudioDevicePropertyTransportType, initial: UInt32(0))) ?? 0
+    }
+
+    /// Every audio device as (id, uid, name).
+    static func devices() -> [(id: AudioDeviceID, uid: String, name: String)] {
+        let ids = (try? readObjectList(system, kAudioHardwarePropertyDevices)) ?? []
+        return ids.map { id in
+            (id, (try? readString(id, kAudioDevicePropertyDeviceUID)) ?? "", (try? readString(id, kAudioObjectPropertyName)) ?? "")
+        }
+    }
+
+    /// A device by UID, or by exact name.
+    static func device(uid: String) -> AudioDeviceID? {
+        devices().first { $0.uid == uid || $0.name == uid }?.id
     }
 
     static func tapFormat(_ tap: AudioObjectID) throws -> AudioStreamBasicDescription {

@@ -16,3 +16,6 @@ Status: `todo`, `built` (code in main), `proven` (proof recorded).
 | CS-10 | `--test N` end to end: global tap + mic, `say` sentence appears under "Them" | todo | |
 | CS-11 | One real Meet or Slack call with AirPods produces a note in the notes folder | todo | needs the owner on a real call |
 | CS-12 | Public repo: MIT, README with setup and permissions, nothing personal or secret in the tree | todo | |
+| CS-13 | Call audio plays at real speed when the output device runs a call rate (AirPods 16/24 kHz): buffers labelled with the aggregate device rate, resampled to the file rate, tap stream picked from the I/O buffer list | built | `--test 10 --clock-device "BlackHole 2ch"` at 16 kHz: 16048 frames/s from the device, call.m4a 10.6 s for 10.6 s wall |
+| CS-14 | Live level meters (menu bar and menu) prove sound is arriving on both tracks while recording | built | `--test` prints a meter per second |
+| CS-15 | Menu warns "Your mic is silent: pick a real microphone" when the input is an aggregate device or the mic stays silent for 30 s | built | `--test 35` with a silent input prints the warning at 30 s |

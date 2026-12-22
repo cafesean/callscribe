@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreAudio
 import Foundation
 
 /// Records the default input device to mono AAC segments. A new segment starts each time the
@@ -21,7 +22,12 @@ final class MicRecorder {
     private var finished: [Segment] = []
     private var counter = 0
     private var running = false
+    private var levelPeak: Float = 0
+    private var convertErrorLogged = false
     private(set) var log: [String] = []
+    /// Name of the input device and whether it is an aggregate device (often silent).
+    private(set) var inputName = ""
+    private(set) var inputIsAggregate = false
 
     init(directory: URL) {
         self.directory = directory
@@ -49,6 +55,10 @@ final class MicRecorder {
         let inputFormat = input.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
             throw CallScribeError("No usable microphone input")
+        }
+        if let device = CA.defaultInputDevice() {
+            inputName = (try? CA.readString(device, kAudioObjectPropertyName)) ?? ""
+            inputIsAggregate = CA.transportType(device) == kAudioDeviceTransportTypeAggregate
         }
         let number = counter + 1
         let url = directory.appendingPathComponent("mic-\(number).m4a")
@@ -79,7 +89,7 @@ final class MicRecorder {
         engine.prepare()
         try engine.start()
         counter = number
-        log.append("mic segment \(number): \(inputFormat.channelCount) ch @ \(Int(inputFormat.sampleRate)) Hz")
+        log.append("mic segment \(number): \(inputName), \(inputFormat.channelCount) ch @ \(Int(inputFormat.sampleRate)) Hz\(inputIsAggregate ? " (aggregate device)" : "")")
     }
 
     private func write(_ buffer: AVAudioPCMBuffer) {
@@ -93,9 +103,14 @@ final class MicRecorder {
             try converter.convert(to: out, from: buffer)
             try file.write(from: out)
         } catch {
+            if !convertErrorLogged {
+                convertErrorLogged = true
+                log.append("mic write error: \(error.localizedDescription)")
+            }
             return
         }
         let peak = TapRecorder.peak(of: out)
+        levelPeak = max(levelPeak, peak)
         if current == nil {
             let start = Date().addingTimeInterval(-Double(buffer.frameLength) / buffer.format.sampleRate)
             current = Segment(file: fileURL.lastPathComponent, start: start, peak: peak)
@@ -103,6 +118,15 @@ final class MicRecorder {
             let previous = current?.peak ?? 0
             current?.peak = max(previous, peak)
         }
+    }
+
+    /// Loudest sample since the last call (0 = silence), for the live meter.
+    func takeLevel() -> Float {
+        lock.lock()
+        defer { lock.unlock() }
+        let value = levelPeak
+        levelPeak = 0
+        return value
     }
 
     /// Closes the open segment; deletes it when no audio arrived.

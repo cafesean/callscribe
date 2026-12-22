@@ -134,3 +134,10 @@ Process tap code follows the approach in [insidegui/AudioCap](https://github.com
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+Third-party parts, not covered by that license:
+
+- [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (MIT, includes ggml under MIT):
+  downloaded at build time by `scripts/fetch-transcribe.sh` and embedded in the app.
+- NVIDIA Parakeet Unified English 0.6B (CC-BY-4.0), GGUF conversion by handy-computer: downloaded
+  at first use, or reused from Handy; not part of this repository.

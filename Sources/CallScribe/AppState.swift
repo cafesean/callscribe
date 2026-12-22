@@ -84,6 +84,7 @@ final class AppState: ObservableObject {
     private var lastSeen = Date()
     private var timer: Timer?
     private var pipeline: Task<Void, Never>?
+    private var termSource: DispatchSourceSignal?
 
     init() {
         Prefs.register()
@@ -97,10 +98,14 @@ final class AppState: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
-        // Free the speech model before exit; ggml's Metal teardown asserts otherwise.
+        Task { @MainActor [weak self] in self?.transcribePending() }
+        // On quit or SIGTERM: close the recording's files so the call is kept (it is transcribed at
+        // the next launch), then free the speech model; ggml's Metal teardown asserts otherwise.
+        termSource = Lifecycle.terminateOnSIGTERM()
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: nil
-        ) { _ in
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.session?.stop() }
             let done = DispatchSemaphore(value: 0)
             Task.detached {
                 await Transcriber.shared.close()
@@ -111,6 +116,25 @@ final class AppState: ObservableObject {
     }
 
     var isRecording: Bool { recordingApp != nil }
+
+    /// Recordings that ended without a transcript (app quit mid-call or during transcription).
+    func transcribePending() {
+        let folders = (try? FileManager.default.contentsOfDirectory(
+            at: Paths.recordings, includingPropertiesForKeys: nil
+        )) ?? []
+        for folder in folders.sorted(by: { $0.path < $1.path }) {
+            let hasMeta = FileManager.default.fileExists(atPath: SessionMeta.url(in: folder).path)
+            let hasTranscript = FileManager.default.fileExists(atPath: folder.appendingPathComponent("transcript.md").path)
+            // Only calls cut off by a kill (no end time); --test runs are not calls.
+            guard hasMeta, !hasTranscript, var meta = try? SessionMeta.load(from: folder),
+                  meta.ended == nil, meta.app != "Test"
+            else { continue }
+            meta.ended = Date()
+            meta.notes.append("recording was interrupted; files may be incomplete")
+            try? meta.save(to: folder)
+            enqueue(folder)
+        }
+    }
 
     var statusLine: String {
         if let recordingApp { return "Recording \(recordingApp)…" }
@@ -179,7 +203,10 @@ final class AppState: ObservableObject {
         session = nil
         autoBase = nil
         recordingApp = nil
-        let folder = current.folder
+        enqueue(current.folder)
+    }
+
+    private func enqueue(_ folder: URL) {
         transcribing += 1
         let previous = pipeline
         pipeline = Task { [weak self] in

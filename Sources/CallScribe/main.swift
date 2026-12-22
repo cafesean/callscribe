@@ -56,6 +56,19 @@ enum CLI {
             )
             session.start { say($0) }
             say("recording \(Int(seconds)) s into \(session.folder.path)")
+            let term = Lifecycle.terminateOnSIGTERM()
+            let observer = NotificationCenter.default.addObserver(
+                forName: NSApplication.willTerminateNotification, object: nil, queue: nil
+            ) { _ in
+                MainActor.assumeIsolated {
+                    let meta = session.stop()
+                    say("terminated: recording closed, ended \(meta.ended.map { "\($0)" } ?? "-")")
+                }
+            }
+            defer {
+                term.cancel()
+                NotificationCenter.default.removeObserver(observer)
+            }
             let began = Date()
             var micHeard = began
             var warned = false

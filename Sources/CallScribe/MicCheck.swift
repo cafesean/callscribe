@@ -1,4 +1,17 @@
+import AppKit
 import Foundation
+
+enum Lifecycle {
+    /// Turns SIGTERM (pkill, logout, an installer) into a normal quit, so willTerminate handlers
+    /// close the recording's files instead of the process dying mid-write.
+    static func terminateOnSIGTERM() -> DispatchSourceSignal {
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler { NSApp.terminate(nil) }
+        source.resume()
+        return source
+    }
+}
 
 /// Decides when to warn that your side of the call is not being recorded.
 enum MicCheck {

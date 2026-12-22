@@ -44,6 +44,10 @@ directly. CallScribe uses that.
 ## Build and install
 
 ```sh
+# Prebuilt (Apple silicon, macOS 14.4+):
+curl -fsSL https://raw.githubusercontent.com/cafesean/callscribe/main/scripts/install.sh | bash
+
+# Or build from source:
 git clone https://github.com/cafesean/callscribe.git
 cd callscribe
 scripts/build-app.sh --install

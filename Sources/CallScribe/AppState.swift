@@ -48,6 +48,28 @@ enum CallDetector {
     }
 }
 
+/// Quit path (spec p1-dictation Part 3, Shutdown): runs `beforeQuit` (AppState closes the
+/// recording), awaits SpeechEngine.shutdown() so no C call is in flight and the model is freed
+/// (ggml's Metal teardown asserts otherwise), then lets AppKit quit. SIGTERM arrives here too,
+/// through Lifecycle.terminateOnSIGTERM.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    static var beforeQuit: [() -> Void] = []
+    private var quitting = false
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // A second quit request while the first is still shutting down: the first one replies.
+        guard !quitting else { return .terminateCancel }
+        quitting = true
+        for step in Self.beforeQuit { step() }
+        Task { @MainActor in
+            await SpeechEngine.shared.shutdown()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+}
+
 enum LoginItem {
     static var enabled: Bool { SMAppService.mainApp.status == .enabled }
 
@@ -100,19 +122,22 @@ final class AppState: ObservableObject {
         }
         Task { @MainActor [weak self] in self?.transcribePending() }
         // On quit or SIGTERM: close the recording's files so the call is kept (it is transcribed at
-        // the next launch), then free the speech model; ggml's Metal teardown asserts otherwise.
+        // the next launch); AppDelegate then frees the speech engine before the process exits.
         termSource = Lifecycle.terminateOnSIGTERM()
+        AppDelegate.beforeQuit.append { [weak self] in self?.closeForQuit() }
+        // Fallback when no AppDelegate is installed: the recording is still closed.
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: nil
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.session?.stop() }
-            let done = DispatchSemaphore(value: 0)
-            Task.detached {
-                await Transcriber.shared.close()
-                done.signal()
-            }
-            _ = done.wait(timeout: .now() + 3)
+            MainActor.assumeIsolated { self?.closeForQuit() }
         }
+    }
+
+    /// Closes the running recording's files without transcribing (done at the next launch).
+    private func closeForQuit() {
+        guard let current = session else { return }
+        session = nil
+        _ = current.stop()
     }
 
     var isRecording: Bool { recordingApp != nil }

@@ -72,7 +72,6 @@ struct SettingsView: View {
     @AppStorage(Prefs.Key.noteTags) private var noteTags = "call"
     @AppStorage(Prefs.Key.noteFrontmatter) private var noteFrontmatter = ""
     @AppStorage(Prefs.Key.model) private var model = Prefs.defaultModel
-    @AppStorage(Prefs.Key.language) private var language = "en"
     @AppStorage(Prefs.Key.allowlist) private var allowlist = Prefs.defaultAllowlist
     @AppStorage(Prefs.Key.ignoreList) private var ignoreList = Prefs.defaultIgnoreList
     @AppStorage(Prefs.Key.startAfterSeconds) private var startAfter = 3.0
@@ -98,9 +97,8 @@ struct SettingsView: View {
             .tabItem { Label("Output", systemImage: "doc.text") }
 
             Form {
-                TextField("WhisperKit model", text: $model)
-                TextField("Language (empty = detect)", text: $language)
-                Text("Models download to ~/Library/Application Support/CallScribe/Models.")
+                TextField("Speech model (GGUF file or https URL)", text: $model)
+                Text("Empty = Parakeet Unified English 0.6B, reused from Handy when installed, otherwise downloaded once to ~/Library/Application Support/CallScribe/Models.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             .tabItem { Label("Transcription", systemImage: "waveform") }

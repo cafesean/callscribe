@@ -37,7 +37,8 @@ enum Prefs {
     /// substrings of the bundle ID or process name.
     static let defaultIgnoreList = ["hyperwhisper", "superwhisper"].joined(separator: "\n")
 
-    static let defaultModel = "large-v3-v20240930_turbo_632MB"
+    /// Empty = Parakeet Unified English 0.6B (GGUF), reused from Handy when installed.
+    static let defaultModel = ""
 
     static func register() {
         UserDefaults.standard.register(defaults: [

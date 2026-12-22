@@ -99,9 +99,11 @@ enum CLI {
             say("transcript: \(result.transcript.path)")
             say("----")
             say((try? String(contentsOf: result.transcript, encoding: .utf8)) ?? "")
+            await Transcriber.shared.close()
             return 0
         } catch {
             say("transcription failed: \(error.localizedDescription)")
+            await Transcriber.shared.close()
             return 1
         }
     }

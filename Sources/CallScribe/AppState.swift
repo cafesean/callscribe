@@ -97,6 +97,17 @@ final class AppState: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
+        // Free the speech model before exit; ggml's Metal teardown asserts otherwise.
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: nil
+        ) { _ in
+            let done = DispatchSemaphore(value: 0)
+            Task.detached {
+                await Transcriber.shared.close()
+                done.signal()
+            }
+            _ = done.wait(timeout: .now() + 3)
+        }
     }
 
     var isRecording: Bool { recordingApp != nil }

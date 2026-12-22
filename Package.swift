@@ -7,15 +7,13 @@ let package = Package(
     products: [
         .executable(name: "CallScribe", targets: ["CallScribe"]),
     ],
-    dependencies: [
-        .package(url: "https://github.com/argmaxinc/WhisperKit.git", from: "1.2.0"),
-    ],
     targets: [
+        // transcribe.cpp (MIT, ggml-based speech to text), the engine Handy uses.
+        // scripts/fetch-transcribe.sh downloads v0.6.0 and checks its sha256.
+        .binaryTarget(name: "CTranscribe", path: "Vendor/TranscribeCpp.xcframework"),
         .executableTarget(
             name: "CallScribe",
-            dependencies: [
-                .product(name: "WhisperKit", package: "WhisperKit"),
-            ],
+            dependencies: ["CTranscribe"],
             path: "Sources/CallScribe"
         ),
     ]

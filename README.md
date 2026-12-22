@@ -4,8 +4,8 @@ A small macOS menu bar app that records your calls and transcribes them on your 
 
 It captures the call app's audio inside macOS with a Core Audio process tap, before the audio
 reaches your headphones, so it works with AirPods and other headsets. Your microphone is recorded
-to a separate track. After the call, [WhisperKit](https://github.com/argmaxinc/WhisperKit)
-transcribes both tracks locally and merges them by time into a Markdown transcript with
+to a separate track. After the call, NVIDIA Parakeet Unified English 0.6B, run by
+[transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) on the GPU, transcribes both tracks locally and merges them by time into a Markdown transcript with
 two speakers: you and the other side. Nothing is uploaded anywhere.
 
 ## Why
@@ -26,9 +26,9 @@ directly. CallScribe uses that.
 - Dictation apps that also hold the mic (for example Superwhisper) are ignored.
 - Microphone track survives device changes: when AirPods connect mid-call a new mic segment
   starts, and each segment keeps its start time.
-- Local transcription with WhisperKit, model `large-v3-v20240930_turbo_632MB` by default
-  (falls back to WhisperKit's default model). Models are stored in
-  `~/Library/Application Support/CallScribe/Models`.
+- Local transcription with Parakeet Unified English 0.6B (GGUF, Q8_0, 731 MB), the model
+  [Handy](https://github.com/cjpais/Handy) uses. If Handy has already downloaded it, that copy is
+  reused; otherwise it is downloaded once into `~/Library/Application Support/CallScribe/Models`.
 - Output per call in `~/Library/Application Support/CallScribe/Recordings/<stamp>-<app>/`:
   `call.m4a` (the other side), `mic-N.m4a` (you), `session.json`, `transcript.md`.
 - Optional notes folder (for example an Obsidian vault): a note with YAML frontmatter, a file
@@ -39,7 +39,7 @@ directly. CallScribe uses that.
 
 - macOS 14.4 or later (process taps)
 - Xcode 15.3 or later (Swift 5.10 toolchain) to build
-- Apple silicon recommended for WhisperKit speed
+- Apple silicon recommended (the model runs on Metal)
 
 ## Build and install
 
@@ -50,7 +50,8 @@ scripts/build-app.sh --install
 open /Applications/CallScribe.app
 ```
 
-`build-app.sh` builds with SwiftPM, assembles `dist/CallScribe.app`, copies SwiftPM resource
+`build-app.sh` downloads the transcribe.cpp xcframework into `Vendor/` (sha256 checked,
+`scripts/fetch-transcribe.sh`), builds with SwiftPM, assembles `dist/CallScribe.app`, copies SwiftPM resource
 bundles, and signs it. Sign with a stable identity so macOS keeps the permissions across
 rebuilds: set `CALLSCRIBE_SIGN_IDENTITY` to a codesigning identity name or SHA-1, or let the
 script pick the first "Apple Development" identity in your keychain. An ad hoc signature works
@@ -78,8 +79,7 @@ your side.
 | Note file name | `{date} {app} call {time}` | tokens `{date}` (yyyy-MM-dd), `{time}` (HHmm), `{app}` |
 | Note tags | `call` | comma separated, written to frontmatter `tags` |
 | Extra frontmatter | empty | YAML lines added to every note |
-| Model | `large-v3-v20240930_turbo_632MB` | any WhisperKit model name |
-| Language | `en` | empty = detect |
+| Speech model | empty (Parakeet Unified English 0.6B) | path to a GGUF file, or an https URL to one |
 | Call apps | see above | bundle IDs, one per line |
 | Ignore | `hyperwhisper`, `superwhisper` | name or bundle ID fragments |
 | Start after / stop after | 3 s / 20 s | auto-record timing |
@@ -126,7 +126,7 @@ the sentence appears under the other side's label in the printed transcript.
    tap auto-start), and writes the I/O proc's buffers to AAC mono at 64 kbps.
 3. `AVAudioEngine` records the microphone to its own AAC file, starting a new segment on
    `AVAudioEngineConfigurationChange`.
-4. After the call, WhisperKit transcribes each track; segments are placed on one timeline from
+4. After the call, each track is resampled to 16 kHz mono and transcribed by Parakeet; segments are placed on one timeline from
    each track's wall-clock start time and labelled by track.
 
 Process tap code follows the approach in [insidegui/AudioCap](https://github.com/insidegui/AudioCap).

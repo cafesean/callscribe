@@ -14,6 +14,7 @@ cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
 APP="$ROOT/dist/CallScribe.app"
 
+scripts/fetch-transcribe.sh
 swift build -c release
 BIN_DIR="$(swift build -c release --show-bin-path)"
 
@@ -21,6 +22,11 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/CallScribe" "$APP/Contents/MacOS/CallScribe"
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
+
+# transcribe.cpp framework.
+mkdir -p "$APP/Contents/Frameworks"
+cp -R "$BIN_DIR/CTranscribe.framework" "$APP/Contents/Frameworks/"
+install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/CallScribe"
 
 # SwiftPM resource bundles from dependencies.
 shopt -s nullglob

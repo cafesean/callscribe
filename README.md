@@ -88,7 +88,7 @@ Settings are plain user defaults, so they can be scripted:
 
 ```sh
 defaults write io.github.cafesean.CallScribe notesFolder "$HOME/Notes"
-defaults write io.github.cafesean.CallScribe noteFrontmatter 'categories: ["[[Meetings]]"]'
+defaults write io.github.cafesean.CallScribe noteFrontmatter 'type: meeting'
 ```
 
 ## Command line

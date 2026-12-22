@@ -8,6 +8,26 @@ struct CallScribeApp: App {
         MenuBarExtra {
             MenuContent().environmentObject(state)
         } label: {
+            MenuBarLabel(state: state)
+        }
+        Settings {
+            SettingsView()
+        }
+    }
+}
+
+/// The menu bar icon: call meters while recording, otherwise the dictation or transcription state.
+struct MenuBarLabel: View {
+    @ObservedObject var state: AppState
+    @ObservedObject private var dictation = DictationController.shared
+
+    var body: some View {
+        switch dictation.state {
+        case .starting, .listening:
+            Image(systemName: "mic.fill")
+        case .transcribing, .inserting:
+            Image(systemName: "text.cursor")
+        case .off, .idle:
             if state.isRecording {
                 // Live proof that sound is arriving: the last call and mic levels.
                 let call = Meter.bar(state.callLevels.last ?? 0)
@@ -17,8 +37,43 @@ struct CallScribeApp: App {
                 Image(systemName: state.transcribing > 0 ? "ellipsis.circle" : "waveform")
             }
         }
-        Settings {
-            SettingsView()
+    }
+}
+
+/// Dictation lines in the menu: state, what is missing with a button to fix it, the last outcome,
+/// and Copy Last Dictation.
+struct DictationMenuSection: View {
+    @ObservedObject private var dictation = DictationController.shared
+
+    var body: some View {
+        Text(dictation.statusText)
+        if dictation.isOn {
+            ForEach(dictation.missing, id: \.self) { capability in
+                Text("⚠︎ \(capability.missingText)")
+                Button(capability.fixTitle) { dictation.permissions.openSettings(for: capability) }
+            }
+            if let note = dictation.note { Text("⚠︎ \(note)") }
+            if let message = dictation.message { Text(message) }
+            Button("Copy Last Dictation") { dictation.copyLast() }
+                .disabled(dictation.lastText == nil)
+        } else if let note = dictation.note {
+            Text("⚠︎ \(note)")
+        }
+    }
+}
+
+/// Settings > Dictation: only the on/off switch in v1.
+struct DictationSettings: View {
+    @ObservedObject private var dictation = DictationController.shared
+
+    var body: some View {
+        Form {
+            Toggle("Dictation", isOn: Binding(
+                get: { dictation.isOn },
+                set: { dictation.setEnabled($0) }
+            ))
+            Text("Hold Right Shift + Right Command, speak, release: the text is typed where you are. Esc cancels. Turning it on asks for Input Monitoring (to see the shortcut) and Accessibility (to type). Off means no key watching and no capture.")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 }
@@ -46,6 +101,8 @@ struct MenuContent: View {
             Button("Start Recording") { state.startManual() }
         }
         Toggle("Auto-record Calls", isOn: $autoRecord)
+        Divider()
+        DictationMenuSection()
         Divider()
         Button("Open Last Transcript") { state.openLastTranscript() }
             .disabled(state.lastTranscript == nil)
@@ -116,6 +173,9 @@ struct SettingsView: View {
                 Stepper("Stop after mic free \(Int(stopAfter)) s", value: $stopAfter, in: 5 ... 120, step: 5)
             }
             .tabItem { Label("Detection", systemImage: "phone") }
+
+            DictationSettings()
+                .tabItem { Label("Dictation", systemImage: "mic") }
         }
         .padding()
         .frame(width: 520, height: 380)

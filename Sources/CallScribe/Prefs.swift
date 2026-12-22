@@ -55,6 +55,7 @@ enum Prefs {
             Key.autoRecord: true,
             Key.startAfterSeconds: 3.0,
             Key.stopAfterSeconds: 20.0,
+            DictationKey.enabled: false, // dictation stays off until turned on in Settings
         ])
     }
 
@@ -80,6 +81,7 @@ enum Prefs {
     static var autoRecord: Bool { d.bool(forKey: Key.autoRecord) }
     static var startAfter: TimeInterval { max(0, d.double(forKey: Key.startAfterSeconds)) }
     static var stopAfter: TimeInterval { max(2, d.double(forKey: Key.stopAfterSeconds)) }
+    static var dictationEnabled: Bool { d.bool(forKey: DictationKey.enabled) }
 
     static var notesFolder: URL? {
         let path = (string(Key.notesFolder) as NSString).expandingTildeInPath

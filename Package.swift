@@ -16,5 +16,10 @@ let package = Package(
             dependencies: ["CTranscribe"],
             path: "Sources/CallScribe"
         ),
+        .testTarget(
+            name: "CallScribeTests",
+            dependencies: ["CallScribe"],
+            path: "Tests/CallScribeTests"
+        ),
     ]
 )

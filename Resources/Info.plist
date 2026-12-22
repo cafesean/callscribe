@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.2.1</string>
+	<string>0.3.0</string>
 	<key>CFBundleVersion</key>
-	<string>3</string>
+	<string>4</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.4</string>
 	<key>LSUIElement</key>
@@ -27,6 +27,6 @@
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>CallScribe records the call app's audio (the other side of the call) so it can be transcribed on this Mac.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>CallScribe records your side of a call from the microphone so it can be transcribed on this Mac.</string>
+	<string>CallScribe records your side of a call, and your dictation when you turn it on, from the microphone so it can be transcribed on this Mac.</string>
 </dict>
 </plist>

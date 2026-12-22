@@ -125,6 +125,16 @@ final class AppState: ObservableObject {
         // the next launch); AppDelegate then frees the speech engine before the process exits.
         termSource = Lifecycle.terminateOnSIGTERM()
         AppDelegate.beforeQuit.append { [weak self] in self?.closeForQuit() }
+        // Dictation (spec p1-dictation): one engine shared with call transcripts; off until turned on.
+        DictationController.shared.configure(
+            engine: SpeechEngine.shared, makeCapture: { DictationCapture() }, inserter: TextInserter()
+        )
+        DictationController.shared.applySavedPreference()
+        AppDelegate.beforeQuit.insert({ DictationController.shared.stop() }, at: 0)
+        if UserDefaults.standard.bool(forKey: DictationKey.enabled) {
+            // Load the model now so the first dictation does not wait for it.
+            Task { try? await SpeechEngine.shared.load() }
+        }
         // Fallback when no AppDelegate is installed: the recording is still closed.
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: nil

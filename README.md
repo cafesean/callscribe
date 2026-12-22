@@ -73,6 +73,24 @@ On first use macOS asks for two permissions:
 If the system-audio permission is denied, the tap records silence and the transcript has only
 your side.
 
+Dictation (off until you turn it on in Settings → Dictation) needs two more:
+
+| Permission | Why | Where to change it |
+|---|---|---|
+| Input Monitoring | to see the dictation shortcut | System Settings → Privacy & Security → Input Monitoring |
+| Accessibility | to paste the dictated text | System Settings → Privacy & Security → Accessibility |
+
+Without Accessibility, dictated text is copied to the clipboard instead of pasted.
+
+## Dictation
+
+Hold **Right Shift + Right Command**, speak, and let go: the words are pasted where you are
+typing. Press **Esc** while holding to cancel. Your clipboard is put back afterwards unless you
+copied something new meanwhile. Dictation uses the same Parakeet model as call transcripts,
+loaded once, and works while a call is being recorded. The menu shows the dictation state, any
+missing permission with a button to fix it, and **Copy Last Dictation**. The last dictation is
+kept in memory only.
+
 ## Settings
 
 | Setting | Default | Meaning |

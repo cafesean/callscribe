@@ -134,8 +134,9 @@ final class Dictation: ObservableObject {
         }
     }
 
-    /// Esc: cancels while capturing or transcribing. Once insertion has begun the paste may
-    /// already be posted, so Esc has no effect there.
+    /// Esc: cancels while capturing, transcribing or inserting. While inserting, the insert task
+    /// is canceled: before Cmd+V is posted the inserter restores the clipboard and types nothing;
+    /// once Cmd+V is posted it cannot be taken back.
     func escape() {
         switch state {
         case .starting, .listening:
@@ -143,6 +144,9 @@ final class Dictation: ObservableObject {
             finish(message: nil)
         case .transcribing:
             finish(message: nil) // the result is dropped when it arrives
+        case .inserting:
+            pending?.cancel()
+            finish(message: nil)
         default:
             break
         }

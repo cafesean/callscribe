@@ -305,6 +305,12 @@ if args.contains("--help") || args.contains("-h") {
         await finish(code)
     }
     dispatchMain()
+} else if args.contains(where: { $0.hasPrefix("--dict-proof") }) {
+    // Capture and insert proofs (no permissions needed); pasteboard work needs a main run loop.
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    Task { @MainActor in await finish(await DictationProofs.run(args) ? 0 : 1) }
+    app.run()
 } else if args.contains("--list") {
     CLI.list()
     exit(0)

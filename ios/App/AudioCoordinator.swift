@@ -71,7 +71,11 @@ final class AudioCoordinator {
     /// Needs the app in front the first time (iOS starts input only from the foreground).
     func acquire(_ owner: Owner) throws {
         if owners.isEmpty || !engine.isRunning {
-            if owners.isEmpty { engine = AVAudioEngine() }
+            // A stopped engine can hold the format of an old route; installTap on it raises an
+            // Objective-C exception that Swift cannot catch (TF build 2 crash, Notetaker start
+            // with the listening session open). Always start from a fresh engine.
+            engine.inputNode.removeTap(onBus: 0)
+            engine = AVAudioEngine()
             try activateSession()
             try startEngine()
         }
@@ -136,6 +140,11 @@ final class AudioCoordinator {
         let route = AVAudioSession.sharedInstance().currentRoute.inputs.map { "\($0.portType.rawValue)" }.joined(separator: ",")
         NSLog("CallScribe: mic start, input \(route.isEmpty ? "none" : route), \(Int(format.sampleRate)) Hz \(format.channelCount) ch, hardware \(Int(input.inputFormat(forBus: 0).sampleRate)) Hz")
         guard format.sampleRate > 0, format.channelCount > 0 else { throw KitError("No microphone input") }
+        // installTap raises (uncatchable) when the tap format does not match the hardware input.
+        let hardware = input.inputFormat(forBus: 0)
+        guard hardware.sampleRate == format.sampleRate else {
+            throw KitError("The microphone changed. Try again.")
+        }
         input.removeTap(onBus: 0)
         let sinks = sinks
         input.installTap(onBus: 0, bufferSize: AVAudioFrameCount(format.sampleRate / 20), format: format) { buffer, _ in

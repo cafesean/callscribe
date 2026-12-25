@@ -1,6 +1,6 @@
-# CallScribe
+# HyprVox
 
-A small macOS menu bar app that records your calls and transcribes them on your Mac.
+Formerly CallScribe. A small macOS menu bar app that records your calls and transcribes them on your Mac.
 
 It captures the call app's audio inside macOS with a Core Audio process tap, before the audio
 reaches your headphones, so it works with AirPods and other headsets. Your microphone is recorded
@@ -13,7 +13,7 @@ two speakers: you and the other side. Nothing is uploaded anywhere.
 Recording a call on a Mac usually means a virtual audio device (BlackHole, an aggregate device)
 and hoping the recorder reads the right channels. With headphones, a room mic hears nothing from
 the other side. macOS 14.4 added process taps: an app can read another app's audio output
-directly. CallScribe uses that.
+directly. HyprVox uses that.
 
 ## Features
 
@@ -51,11 +51,11 @@ curl -fsSL https://raw.githubusercontent.com/cafesean/callscribe/main/scripts/in
 git clone https://github.com/cafesean/callscribe.git
 cd callscribe
 scripts/build-app.sh --install
-open /Applications/CallScribe.app
+open /Applications/HyprVox.app
 ```
 
 `build-app.sh` downloads the transcribe.cpp xcframework into `Vendor/` (sha256 checked,
-`scripts/fetch-transcribe.sh`), builds with SwiftPM, assembles `dist/CallScribe.app`, copies SwiftPM resource
+`scripts/fetch-transcribe.sh`), builds with SwiftPM, assembles `dist/HyprVox.app` (and the release zips `dist/HyprVox.zip` and `dist/CallScribe.zip`), copies SwiftPM resource
 bundles, and signs it. Sign with a stable identity so macOS keeps the permissions across
 rebuilds: set `CALLSCRIBE_SIGN_IDENTITY` to a codesigning identity name or SHA-1, or let the
 script pick the first "Apple Development" identity in your keychain. An ad hoc signature works
@@ -122,7 +122,8 @@ Settings has four tabs: Dictation, Calls, Notes and Model.
 | How the shortcut works | Hold to talk | or Press to start / stop |
 | Start after / stop after | 3 s / 20 s | auto-record timing |
 
-Settings are plain user defaults, so they can be scripted:
+Settings are plain user defaults, so they can be scripted. The bundle id, the defaults domain and
+the `CallScribe` folders in Application Support keep their names from before the rename:
 
 ```sh
 defaults write io.github.cafesean.CallScribe notesFolder "$HOME/Notes"
@@ -132,13 +133,13 @@ defaults write io.github.cafesean.CallScribe noteFrontmatter 'type: meeting'
 ## Command line
 
 ```sh
-APP=/Applications/CallScribe.app/Contents/MacOS/CallScribe
+APP=/Applications/HyprVox.app/Contents/MacOS/CallScribe   # the executable keeps its old name
 $APP --list                     # audio process objects and their input/output state
-open -W --stdout /dev/stdout -a CallScribe --args --test 10   # 10 s global tap + mic, then transcribe
+open -W --stdout /dev/stdout -a HyprVox --args --test 10   # 10 s global tap + mic, then transcribe
 $APP --transcribe <folder>      # transcribe a recording folder again
 ```
 
-Run `--test` through `open` so the permission prompts belong to CallScribe rather than your
+Run `--test` through `open` so the permission prompts belong to HyprVox rather than your
 terminal. A quick end-to-end check: start `--test 10`, then run `say "this is a call recorder test"`;
 the sentence appears under the other side's label in the printed transcript.
 
@@ -155,7 +156,7 @@ the sentence appears under the other side's label in the printed transcript.
 
 ## How it works
 
-1. Every 2 s, CallScribe reads `kAudioHardwarePropertyProcessObjectList` and, for each process
+1. Every 2 s, HyprVox reads `kAudioHardwarePropertyProcessObjectList` and, for each process
    object, `kAudioProcessPropertyIsRunningInput`, `kAudioProcessPropertyBundleID` and
    `kAudioProcessPropertyPID`.
 2. When a call starts it creates `CATapDescription(monoMixdownOfProcesses:)` for the app's

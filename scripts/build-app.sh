@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Builds CallScribe.app with SwiftPM and signs it.
+# Builds HyprVox.app (formerly CallScribe.app) with SwiftPM, signs it and zips it for a release.
 #
-#   scripts/build-app.sh            build dist/CallScribe.app
+#   scripts/build-app.sh            build dist/HyprVox.app, dist/HyprVox.zip (+ .sha256)
 #   scripts/build-app.sh --install  also copy it to /Applications
+#
+# dist/CallScribe.zip (+ .sha256) is the same zip under the old name, so release links and
+# install one-liners from before the rename keep working. The executable inside stays CallScribe.
 #
 # Signing: set CALLSCRIBE_SIGN_IDENTITY to a codesigning identity (name or SHA-1). When unset, the
 # first "Apple Development" identity in your keychain is used. A stable identity keeps the
@@ -12,7 +15,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
-APP="$ROOT/dist/CallScribe.app"
+APP="$ROOT/dist/HyprVox.app"
 
 scripts/fetch-transcribe.sh
 swift build -c release
@@ -47,9 +50,23 @@ codesign --force --deep --timestamp=none --sign "$IDENTITY" "$APP"
 codesign --verify --verbose=1 "$APP"
 echo "built $APP"
 
+# Release zips: HyprVox.zip, and the same bytes as CallScribe.zip for old links.
+(
+  cd "$ROOT/dist"
+  rm -f HyprVox.zip HyprVox.zip.sha256 CallScribe.zip CallScribe.zip.sha256
+  ditto -c -k --keepParent HyprVox.app HyprVox.zip
+  cp HyprVox.zip CallScribe.zip
+  shasum -a 256 HyprVox.zip > HyprVox.zip.sha256
+  shasum -a 256 CallScribe.zip > CallScribe.zip.sha256
+)
+echo "zipped $ROOT/dist/HyprVox.zip and $ROOT/dist/CallScribe.zip"
+
 if [[ "${1:-}" == "--install" ]]; then
   pkill -x CallScribe 2>/dev/null || true
-  rm -rf /Applications/CallScribe.app
-  cp -R "$APP" /Applications/CallScribe.app
-  echo "installed /Applications/CallScribe.app"
+  if [[ -d /Applications/CallScribe.app ]]; then
+    osascript -e 'tell application "Finder" to delete (POSIX file "/Applications/CallScribe.app" as alias)' >/dev/null
+  fi
+  rm -rf /Applications/HyprVox.app
+  cp -R "$APP" /Applications/HyprVox.app
+  echo "installed /Applications/HyprVox.app"
 fi

@@ -84,14 +84,28 @@ Without Accessibility, dictated text is copied to the clipboard instead of paste
 
 ## Dictation
 
-Hold **Right Shift + Right Command**, speak, and let go: the words are pasted where you are
-typing. Press **Esc** while holding to cancel. Your clipboard is put back afterwards unless you
+Hold **Right Shift + Right Command** (or the shortcut you set), speak, and let go: the words are
+pasted where you are typing. Press **Esc** to cancel. While you speak, a small bubble at the
+bottom of the screen shows a live voice wave; its close button stops and types. It never takes
+the focus, so the words land in the app you were in. Any problem (no microphone, nothing heard,
+could only copy) shows in the bubble for a few seconds.
+
+Settings → Dictation:
+
+- **Shortcut**: click it and press any combination, either modifiers only (sides count, for
+  example Right Shift + Right Command) or modifiers plus one key (for example Option + Space).
+  Esc cancels. A combination with a normal key keeps that key from being typed into the app.
+- **How the shortcut works**: *Hold to talk* (hold while you speak, let go to type) or *Press to
+  start / stop* (press once to start, press again or close the bubble to type). A press-to-start
+  dictation stops by itself after 10 minutes and types what it heard. Your clipboard is put back afterwards unless you
 copied something new meanwhile. Dictation uses the same Parakeet model as call transcripts,
 loaded once, and works while a call is being recorded. The menu shows the dictation state, any
 missing permission with a button to fix it, and **Copy Last Dictation**. The last dictation is
 kept in memory only.
 
 ## Settings
+
+Settings has four tabs: Dictation, Calls, Notes and Model.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -102,8 +116,10 @@ kept in memory only.
 | Note tags | `call` | comma separated, written to frontmatter `tags` |
 | Extra frontmatter | empty | YAML lines added to every note |
 | Speech model | empty (Parakeet Unified English 0.6B) | path to a GGUF file, or an https URL to one |
-| Call apps | see above | bundle IDs, one per line |
-| Ignore | `hyperwhisper`, `superwhisper` | name or bundle ID fragments |
+| Call apps | see above | apps, picked with + from a Finder window (stored as bundle IDs) |
+| Never record these apps | `hyperwhisper`, `superwhisper` | apps picked with +, or name or bundle ID fragments |
+| Shortcut | Right Shift + Right Command | dictation shortcut, set with the recorder |
+| How the shortcut works | Hold to talk | or Press to start / stop |
 | Start after / stop after | 3 s / 20 s | auto-record timing |
 
 Settings are plain user defaults, so they can be scripted:

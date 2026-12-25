@@ -42,7 +42,7 @@ struct MenuBarLabel: View {
 }
 
 /// Dictation lines in the menu: state, what is missing with a button to fix it, the last outcome,
-/// and Copy Last Dictation.
+/// Copy Last Dictation and History….
 struct DictationMenuSection: View {
     @ObservedObject private var dictation = DictationController.shared
 
@@ -61,6 +61,7 @@ struct DictationMenuSection: View {
         } else if let note = dictation.note {
             Text("⚠︎ \(note)")
         }
+        Button("History…") { HistoryWindow.shared.show() } // DICT-16
     }
 }
 
@@ -119,7 +120,7 @@ struct SettingsView: View {
     var body: some View {
         TabView {
             DictationSettingsTab()
-                .frame(width: Self.width, height: dictation.isOn ? 500 : 150)
+                .frame(width: Self.width, height: dictation.isOn ? 580 : 150)
                 .tabItem { Label("Dictation", systemImage: "mic") }
             CallsSettingsTab()
                 .frame(width: Self.width, height: autoRecord ? 640 : 150)

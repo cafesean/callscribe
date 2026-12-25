@@ -26,6 +26,7 @@ private struct RowLabel: View {
 struct DictationSettingsTab: View {
     @ObservedObject private var dictation = DictationController.shared
     @StateObject private var recorder = ShortcutRecorder()
+    @AppStorage(DictationKey.historyDays) private var historyDays = HistoryKeep.defaultDays
 
     var body: some View {
         Form {
@@ -70,6 +71,16 @@ struct DictationSettingsTab: View {
                     ForEach(DictationCapability.allCases, id: \.self) { capability in
                         permissionRow(capability)
                     }
+                }
+                Section("History") {
+                    Picker(selection: $historyDays) {
+                        ForEach(HistoryKeep.choices, id: \.days) { choice in
+                            Text(choice.title).tag(choice.days)
+                        }
+                    } label: {
+                        RowLabel(title: "Keep history for", detail: "Kept on this Mac only. Menu > History… lists it.")
+                    }
+                    .pickerStyle(.menu)
                 }
             }
         }

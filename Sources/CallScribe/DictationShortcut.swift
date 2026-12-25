@@ -208,6 +208,11 @@ final class ShortcutRecorder: ObservableObject {
 
     private var recording = ShortcutRecording()
     private var monitors: [Any] = []
+    /// Active tap used while recording: it sees the keys whatever app is in front and keeps them
+    /// from that app. NSEvent monitors are the fallback when macOS refuses the tap.
+    private var recordTap: CFMachPort?
+    private var recordSource: CFRunLoopSource?
+    private var recordBox: RecorderTapBox?
     private let installMonitors: Bool
     private let onRecordingChanged: @MainActor (Bool) -> Void
 
@@ -230,6 +235,11 @@ final class ShortcutRecorder: ObservableObject {
         isRecording = true
         onRecordingChanged(true)
         guard installMonitors else { return }
+        // CallScribe is a menu bar app: a click on its Settings window does not make it active, and
+        // macOS refuses to activate it while another app is in front, so the keys went to that app
+        // (seen on x 2026-12-25: Space typed into TextEdit, only Option recorded). An active tap
+        // sees every key and swallows it while recording.
+        if installRecordTap() { return }
         let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .keyUp]
         if let local = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] event in
             let key = Self.keyEvent(event)
@@ -279,7 +289,48 @@ final class ShortcutRecorder: ObservableObject {
         }
     }
 
+    private func installRecordTap() -> Bool {
+        let types: [CGEventType] = [.flagsChanged, .keyDown, .keyUp]
+        let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
+        let box = RecorderTapBox(self)
+        guard let port = CGEvent.tapCreate(
+            tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+            eventsOfInterest: mask, callback: recorderTapCallback,
+            userInfo: Unmanaged.passUnretained(box).toOpaque()
+        ) else {
+            DictationLog.logger.info("shortcut recording: active tap refused, using event monitors")
+            return false
+        }
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: port, enable: true)
+        recordTap = port
+        recordSource = source
+        recordBox = box
+        return true
+    }
+
+    fileprivate func tapReceived(_ event: KeyEvent) {
+        handle(event)
+    }
+
+    fileprivate func tapDisabled() {
+        if let recordTap { CGEvent.tapEnable(tap: recordTap, enable: true) }
+    }
+
+    private func removeRecordTap() {
+        if let recordTap {
+            CGEvent.tapEnable(tap: recordTap, enable: false)
+            CFMachPortInvalidate(recordTap)
+        }
+        if let recordSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), recordSource, .commonModes) }
+        recordTap = nil
+        recordSource = nil
+        recordBox = nil
+    }
+
     private func end() {
+        removeRecordTap()
         for monitor in monitors { NSEvent.removeMonitor(monitor) }
         monitors = []
         recording.reset()
@@ -304,4 +355,40 @@ final class ShortcutRecorder: ObservableObject {
             isRepeat: kind == .keyDown && event.isARepeat
         )
     }
+}
+
+
+/// Holds the recorder for the C callback; weak so the tap never keeps it alive.
+private final class RecorderTapBox {
+    weak var recorder: ShortcutRecorder?
+    init(_ recorder: ShortcutRecorder) { self.recorder = recorder }
+}
+
+/// Runs on the main run loop. Every key event is given to the recorder and swallowed, so the keys
+/// pressed while recording never reach the app in front.
+private func recorderTapCallback(
+    proxy: CGEventTapProxy, type: CGEventType, event: CGEvent, refcon: UnsafeMutableRawPointer?
+) -> Unmanaged<CGEvent>? {
+    guard let refcon else { return Unmanaged.passUnretained(event) }
+    let box = Unmanaged<RecorderTapBox>.fromOpaque(refcon).takeUnretainedValue()
+    let kind: KeyEvent.Kind
+    switch type {
+    case .flagsChanged: kind = .flagsChanged
+    case .keyDown: kind = .keyDown
+    case .keyUp: kind = .keyUp
+    case .tapDisabledByTimeout, .tapDisabledByUserInput:
+        MainActor.assumeIsolated { box.recorder?.tapDisabled() }
+        return Unmanaged.passUnretained(event)
+    default:
+        return Unmanaged.passUnretained(event)
+    }
+    let key = KeyEvent(
+        kind: kind,
+        keyCode: event.getIntegerValueField(.keyboardEventKeycode),
+        flags: event.flags.rawValue,
+        isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+    )
+    MainActor.assumeIsolated { box.recorder?.tapReceived(key) }
+    // Modifier changes pass on so the system's modifier state stays right; keys are swallowed.
+    return type == .flagsChanged ? Unmanaged.passUnretained(event) : nil
 }

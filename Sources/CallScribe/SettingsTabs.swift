@@ -187,12 +187,31 @@ struct AppRow: Identifiable {
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: entry) {
             name = displayName(of: url)
             icon = NSWorkspace.shared.icon(forFile: url.path)
+        } else if let known = knownNames[entry.lowercased()] {
+            name = known + " (not installed)"
         } else if let url = appNamed(entry) {
             icon = NSWorkspace.shared.icon(forFile: url.path) // the text stays the saved fragment
         }
         cache[entry] = (name, icon)
         return AppRow(entry: entry, name: name, icon: icon)
     }
+
+    /// Names for the entries CallScribe ships in its default lists, so an app that is not
+    /// installed on this Mac still reads as a name, not an ID.
+    static let knownNames: [String: String] = [
+        "com.google.chrome": "Google Chrome",
+        "com.tinyspeck.slackmacgap": "Slack",
+        "com.microsoft.teams2": "Microsoft Teams",
+        "com.microsoft.teams": "Microsoft Teams (classic)",
+        "us.zoom.xos": "Zoom",
+        "net.whatsapp.whatsapp": "WhatsApp",
+        "com.apple.facetime": "FaceTime",
+        "company.thebrowser.browser": "Arc",
+        "com.brave.browser": "Brave Browser",
+        "com.apple.safari": "Safari",
+        "hyperwhisper": "HyperWhisper",
+        "superwhisper": "superwhisper",
+    ]
 
     static func displayName(of url: URL) -> String {
         let info = Bundle(url: url)?.localizedInfoDictionary ?? [:]

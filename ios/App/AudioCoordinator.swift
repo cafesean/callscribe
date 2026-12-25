@@ -22,7 +22,10 @@ final class AudioCoordinator {
         let startedAt: Date
     }
 
-    private let engine = AVAudioEngine()
+    /// Made fresh whenever the mic is taken from idle or the media services reset: an engine kept
+    /// across an audio session deactivation can hold the old hardware format, and its tap then
+    /// fails (or the converter gets buffers of a format it was not made for).
+    private var engine = AVAudioEngine()
     private let sinks = SinkList()
     private var owners: Set<Owner> = []
     private var notetakerSinkID: UUID?
@@ -41,7 +44,18 @@ final class AudioCoordinator {
             MainActor.assumeIsolated { self?.interrupted(raw.flatMap(AVAudioSession.InterruptionType.init(rawValue:))) }
         })
         observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.restart() }
+            MainActor.assumeIsolated { self?.restart(freshEngine: true) }
+        })
+        // A route or hardware format change (AirPods, a call, another app's audio) stops the engine
+        // and leaves the tap on the old format: without this the mic went dead until the session
+        // was turned off and on (seen on the simulator by switching its audio input).
+        observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] note in
+            let changed = note.object as AnyObject?
+            MainActor.assumeIsolated {
+                guard let self, changed === self.engine else { return }
+                NSLog("CallScribe: audio configuration changed, restarting the mic")
+                self.restart(freshEngine: false)
+            }
         })
     }
 
@@ -57,6 +71,7 @@ final class AudioCoordinator {
     /// Needs the app in front the first time (iOS starts input only from the foreground).
     func acquire(_ owner: Owner) throws {
         if owners.isEmpty || !engine.isRunning {
+            if owners.isEmpty { engine = AVAudioEngine() }
             try activateSession()
             try startEngine()
         }
@@ -86,7 +101,7 @@ final class AudioCoordinator {
         }
         if notetakerRecording { throw KitError("A note is already recording.") }
         try acquire(.notetaker)
-        let converter = NotetakerConverter(converter: Audio16k.Converter(from: inputFormat), onSamples: onSamples)
+        let converter = NotetakerConverter(format: inputFormat, onSamples: onSamples)
         notetakerConverter = converter
         notetakerSinkID = addSink { buffer in converter.append(buffer) }
         ListeningSession.shared.setNotetakerRecording(true)
@@ -118,7 +133,7 @@ final class AudioCoordinator {
         if engine.isRunning { return }
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0 else { throw KitError("No microphone input") }
+        guard format.sampleRate > 0, format.channelCount > 0 else { throw KitError("No microphone input") }
         input.removeTap(onBus: 0)
         let sinks = sinks
         input.installTap(onBus: 0, bufferSize: AVAudioFrameCount(format.sampleRate / 20), format: format) { buffer, _ in
@@ -128,10 +143,11 @@ final class AudioCoordinator {
         try engine.start()
     }
 
-    private func restart() {
+    private func restart(freshEngine: Bool) {
         guard !owners.isEmpty else { return }
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
+        if freshEngine { engine = AVAudioEngine() }
         do {
             try activateSession()
             try startEngine()
@@ -198,18 +214,27 @@ final class SinkList: @unchecked Sendable {
 final class NotetakerConverter: @unchecked Sendable {
     private let lock = NSLock()
     private var converter: Audio16k.Converter?
+    private var format: AVAudioFormat
     private let onSamples: @Sendable ([Float]) -> Void
 
-    init(converter: Audio16k.Converter, onSamples: @escaping @Sendable ([Float]) -> Void) {
-        self.converter = converter
+    init(format: AVAudioFormat, onSamples: @escaping @Sendable ([Float]) -> Void) {
+        self.converter = Audio16k.Converter(from: format)
+        self.format = format
         self.onSamples = onSamples
     }
 
     func append(_ buffer: AVAudioPCMBuffer) {
         lock.lock()
-        let samples = try? converter?.convert(buffer)
+        var samples: [Float] = []
+        if converter != nil, !buffer.format.isEqual(format) {
+            // The mic's format changed (route change): finish the old resampler, start a new one.
+            samples += (try? converter?.flush()) ?? []
+            converter = Audio16k.Converter(from: buffer.format)
+            format = buffer.format
+        }
+        samples += (try? converter?.convert(buffer)) ?? []
         lock.unlock()
-        if let samples, !samples.isEmpty { onSamples(samples) }
+        if !samples.isEmpty { onSamples(samples) }
     }
 
     func flush() {

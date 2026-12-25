@@ -14,6 +14,7 @@ import Foundation
 ///   -proofImportFile <path>                           run "Use a model file…" on that file
 ///   -proofStopAfter <seconds>                         stop that recording after so long and open its note
 ///   -proofSession                                     start the listening session (saved length)
+///   -proofSessionCycle <n>                            then turn it off and on n times (-proofCycleWait s apart, 2 by default)
 enum ProofLaunch {
     #if DEBUG
     private static let args = ProcessInfo.processInfo.arguments
@@ -49,6 +50,15 @@ enum ProofLaunch {
         }
         if has("-proofOpenNote"), let newest = NoteRecorder.shared.notes.first { openNote(newest.id) }
         if has("-proofSession") { AppServices.shared.startSession(length: .saved) }
+        if let n = value("-proofSessionCycle").flatMap(Int.init) {
+            for i in 1 ... max(1, n) {
+                try? await Task.sleep(for: .seconds(value("-proofCycleWait").flatMap(Double.init) ?? 2))
+                AppServices.shared.stopSession()
+                try? await Task.sleep(for: .seconds(1))
+                AppServices.shared.startSession(length: .saved)
+                NSLog("CallScribe: proof session cycle \(i) of \(n)")
+            }
+        }
         if has("-proofRecord") { await NoteRecorder.shared.start() }
         if let seconds = value("-proofStopAfter").flatMap(Double.init) {
             try? await Task.sleep(for: .seconds(seconds))

@@ -109,7 +109,7 @@ final class ListeningSession: ObservableObject {
     func beginDictation(seq: Int) throws {
         guard isLive else { throw KitError("The listening session is not on") }
         if state.notetakerRecording { throw KitError("Notetaker is recording") }
-        if sinkID != nil { capture.open(converter: Audio16k.Converter(from: audio.inputFormat)) }
+        if sinkID != nil { capture.open(format: audio.inputFormat) }
         testAudio?.begin { [weak self] level in self?.onLevel?(level) }
         var next = state
         next.recordingSeq = seq
@@ -163,11 +163,13 @@ final class ListeningSession: ObservableObject {
 final class CaptureBuffer: @unchecked Sendable {
     private let lock = NSLock()
     private var converter: Audio16k.Converter?
+    private var format: AVAudioFormat?
     private var samples: [Float] = []
 
-    func open(converter: Audio16k.Converter) {
+    func open(format: AVAudioFormat) {
         lock.lock()
-        self.converter = converter
+        converter = Audio16k.Converter(from: format)
+        self.format = format
         samples = []
         samples.reserveCapacity(16000 * 60)
         lock.unlock()
@@ -177,7 +179,15 @@ final class CaptureBuffer: @unchecked Sendable {
     func append(_ buffer: AVAudioPCMBuffer) -> Float? {
         lock.lock()
         defer { lock.unlock() }
-        guard let converter, let converted = try? converter.convert(buffer) else { return nil }
+        guard converter != nil else { return nil }
+        if !buffer.format.isEqual(format) {
+            // The mic's format changed mid-dictation (route change): keep what the old resampler
+            // holds and go on with one made for the new format.
+            if let tail = try? converter?.flush() { samples += tail }
+            converter = Audio16k.Converter(from: buffer.format)
+            format = buffer.format
+        }
+        guard let converted = try? converter?.convert(buffer) else { return nil }
         samples += converted
         return converted.withUnsafeBufferPointer { Audio16k.level($0) }
     }
@@ -188,6 +198,7 @@ final class CaptureBuffer: @unchecked Sendable {
         defer { lock.unlock() }
         if let converter, let tail = try? converter.flush() { samples += tail }
         converter = nil
+        format = nil
         let result = samples
         samples = []
         return result

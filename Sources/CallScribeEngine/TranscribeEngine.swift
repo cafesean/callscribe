@@ -86,7 +86,15 @@ public final class TranscribeEngine: @unchecked Sendable {
         let name = (path as NSString).lastPathComponent
         guard FileManager.default.fileExists(atPath: path) else { throw KitError("Model file \(name) not found") }
         var model: OpaquePointer?
-        var status = transcribe_model_load_file(path, nil, &model)
+        var loadParams = transcribe_model_load_params()
+        transcribe_model_load_params_init(&loadParams)
+        #if os(iOS)
+        // iOS refuses GPU (Metal) work from an app in the background, and dictation runs while the
+        // user is in another app: the run then fails with TRANSCRIBE_ERR_BACKEND (seen on the
+        // owner's iPhone, TestFlight 0.1.0 (1)). Use the CPU (with Accelerate when present).
+        loadParams.backend = TRANSCRIBE_BACKEND_CPU_ACCEL
+        #endif
+        var status = transcribe_model_load_file(path, &loadParams, &model)
         guard status == TRANSCRIBE_OK, let model else {
             throw KitError("Loading \(name) failed: \(Self.status(status))")
         }

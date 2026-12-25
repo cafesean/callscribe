@@ -1,0 +1,118 @@
+import CallScribeKit
+import SwiftUI
+import UIKit
+
+/// History (IOS-06): every dictation, newest first. Tap copies, swipe deletes, search, Clear all.
+@MainActor
+final class HistoryModel: ObservableObject {
+    @Published private(set) var entries: [DictationEntry] = []
+    private let store: HistoryStore
+    private var token: DarwinNotifier.Token?
+
+    init(store: HistoryStore = HistoryStore()) {
+        self.store = store
+        // The app writes a new entry with each keyboard result; reload then.
+        token = DarwinNotifier.shared.observe(LinkSignal.result.name) { [weak self] in
+            Task { @MainActor in self?.reload() }
+        }
+        reload()
+    }
+
+    func reload() { entries = store.read() }
+
+    func rows(_ query: String) -> [DictationEntry] { HistoryList.rows(entries, query: query) }
+
+    func delete(_ id: UUID) {
+        try? store.delete(id)
+        reload()
+    }
+
+    func clear() {
+        try? store.clear()
+        reload()
+    }
+}
+
+struct HistoryView: View {
+    @StateObject private var model = HistoryModel()
+    @State private var query = ""
+    @State private var confirmClear = false
+    @State private var copied: UUID?
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        NavigationStack {
+            let rows = model.rows(query)
+            List {
+                ForEach(rows) { entry in
+                    Button { copy(entry) } label: { HistoryRow(entry: entry, copied: copied == entry.id) }
+                        .buttonStyle(.plain)
+                        .swipeActions(edge: .trailing) {
+                            Button("Delete", role: .destructive) { model.delete(entry.id) }
+                        }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .overlay {
+                if model.entries.isEmpty {
+                    ContentUnavailableView("No dictations yet", systemImage: "clock",
+                                           description: Text("Everything you dictate with the CallScribe keyboard is kept here, on this iPhone only."))
+                } else if rows.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                }
+            }
+            .searchable(text: $query, prompt: "Search")
+            .refreshable { model.reload() }
+            .navigationTitle("History")
+            .toolbar {
+                if !model.entries.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Clear all", role: .destructive) { confirmClear = true }
+                    }
+                }
+            }
+            .confirmationDialog("Clear all history?", isPresented: $confirmClear, titleVisibility: .visible) {
+                Button("Clear all \(model.entries.count) dictations", role: .destructive) { model.clear() }
+            } message: {
+                Text("This deletes every dictation on this iPhone. It cannot be undone.")
+            }
+            .recordingBanner()
+        }
+        .onAppear { model.reload() }
+        .onChange(of: phase) { _, now in if now == .active { model.reload() } }
+    }
+
+    private func copy(_ entry: DictationEntry) {
+        UIPasteboard.general.string = entry.text
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        withAnimation { copied = entry.id }
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            withAnimation { if copied == entry.id { copied = nil } }
+        }
+    }
+}
+
+private struct HistoryRow: View {
+    let entry: DictationEntry
+    let copied: Bool
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(HistoryList.caption(entry))
+                    .font(.footnote)
+                    .foregroundStyle(HistoryList.needsAttention(entry.outcome) ? Color.orange : Color.secondary)
+                Text(entry.text.isEmpty ? "(nothing heard)" : entry.text)
+                    .foregroundStyle(entry.text.isEmpty ? .secondary : .primary)
+                    .lineLimit(4)
+            }
+            Spacer(minLength: 8)
+            if copied {
+                Label("Copied", systemImage: "checkmark").font(.footnote).foregroundStyle(.green).transition(.opacity)
+            }
+        }
+        .contentShape(Rectangle())
+        .accessibilityHint("Copies the text")
+    }
+}

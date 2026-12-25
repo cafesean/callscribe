@@ -1,4 +1,5 @@
 import AppKit
+import CallScribeKit
 import Combine
 import Foundation
 import os
@@ -17,7 +18,15 @@ final class Dictation: ObservableObject {
         case inserting
     }
 
-    @Published private(set) var state: State = .off
+    @Published private(set) var state: State = .off {
+        didSet {
+            // Other apps (HyprMux) stop reading aloud while the mic is open for a dictation.
+            DictationSignal.transition(
+                from: oldValue == .starting || oldValue == .listening,
+                to: state == .starting || state == .listening
+            )
+        }
+    }
     /// The last dictated text, memory only; cleared when dictation is turned off.
     @Published private(set) var lastText: String?
     /// What the last operation ended with when it was not a plain paste (nothing heard, copy-only,

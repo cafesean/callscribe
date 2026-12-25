@@ -14,7 +14,11 @@ import Foundation
 final class ListeningSession: ObservableObject {
     static let shared = ListeningSession()
 
-    @Published private(set) var state: ListeningState
+    @Published private(set) var state: ListeningState {
+        didSet {
+            DictationSignal.transition(from: oldValue.recordingSeq != nil, to: state.recordingSeq != nil)
+        }
+    }
 
     /// Called on the main actor about 20 times a second while a dictation is open.
     var onLevel: ((Float) -> Void)?

@@ -90,6 +90,7 @@ final class AudioCoordinator {
         notetakerConverter = converter
         notetakerSinkID = addSink { buffer in converter.append(buffer) }
         ListeningSession.shared.setNotetakerRecording(true)
+        DictationSignal.post(DictationSignal.began)
         return NotetakerCapture(startedAt: Date())
     }
 
@@ -102,6 +103,7 @@ final class AudioCoordinator {
         notetakerConverter = nil
         release(.notetaker)
         ListeningSession.shared.setNotetakerRecording(false)
+        DictationSignal.post(DictationSignal.ended)
     }
 
     // MARK: Internals

@@ -198,3 +198,6 @@ private final class PassThroughWindow: UIWindow {
         return view === rootViewController?.view ? nil : view
     }
 }
+
+/// The session length type at file scope for the screens (contract name SessionLength).
+typealias SessionLength = AppServices.SessionLength

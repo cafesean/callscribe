@@ -103,7 +103,7 @@ struct MenuContent: View {
             set: { LoginItem.set($0); login = LoginItem.enabled }
         ))
         SettingsLink { Text("Settings…") }
-        Button("Quit CallScribe") { NSApp.terminate(nil) }
+        Button("Quit HyprVox") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }
 }

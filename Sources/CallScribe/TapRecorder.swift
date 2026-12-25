@@ -64,7 +64,7 @@ final class TapRecorder {
             description = CATapDescription(monoGlobalTapButExcludeProcesses: ids)
         }
         description.uuid = UUID()
-        description.name = "CallScribe tap"
+        description.name = "HyprVox tap"
         description.isPrivate = true
         description.muteBehavior = .unmuted
 
@@ -88,7 +88,7 @@ final class TapRecorder {
             }
             clockDeviceName = CA.devices().first { $0.uid == clockUID }?.name ?? clockUID
             let aggregate: [String: Any] = [
-                kAudioAggregateDeviceNameKey: "CallScribe",
+                kAudioAggregateDeviceNameKey: "HyprVox",
                 kAudioAggregateDeviceUIDKey: UUID().uuidString,
                 kAudioAggregateDeviceMainSubDeviceKey: clockUID,
                 kAudioAggregateDeviceIsPrivateKey: true,

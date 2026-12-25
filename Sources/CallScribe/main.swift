@@ -9,7 +9,7 @@ func say(_ line: String) {
 
 enum CLI {
     static let usage = """
-    CallScribe — menu bar call recorder
+    HyprVox — menu bar call recorder (executable: CallScribe)
 
       CallScribe                  run the menu bar app
       CallScribe --list           print Core Audio process objects and their input/output state
@@ -337,5 +337,6 @@ if args.contains("--help") || args.contains("-h") {
     }
     app.run()
 } else {
+    LoginItem.followAppMove()
     CallScribeApp.main()
 }

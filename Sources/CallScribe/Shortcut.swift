@@ -237,7 +237,7 @@ final class ShortcutWatcher: ShortcutWatching {
         if wantActive, port == nil {
             port = create(.listenOnly)
             if port != nil {
-                installWarning = "\(shortcut.displayName) also types its key into the app: turn on Accessibility for CallScribe"
+                installWarning = "\(shortcut.displayName) also types its key into the app: turn on Accessibility for HyprVox"
             }
         }
         let name = shortcut.displayName

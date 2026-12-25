@@ -122,10 +122,10 @@ final class ModelPickerTests: XCTestCase {
         XCTAssertEqual(ModelFileCheck.problem(name: "model.gguf", header: Data("PK\u{3}\u{4}".utf8)), ModelFileCheck.notGGUF)
         XCTAssertEqual(ModelFileCheck.problem(name: "model.gguf", header: Data()), ModelFileCheck.notGGUF)
         XCTAssertEqual(ModelFileCheck.problem(name: "model.gguf", header: nil), ModelFileCheck.unreadable)
-        XCTAssertEqual(ModelFileCheck.notGGUF, "CallScribe can't use this file: it is not a GGUF model. Choose a .gguf speech model file.")
+        XCTAssertEqual(ModelFileCheck.notGGUF, "HyprVox can't use this file: it is not a GGUF model. Choose a .gguf speech model file.")
         XCTAssertEqual(
             ModelFileCheck.engineFailed("llama.gguf"),
-            "CallScribe can't use llama.gguf: the speech engine could not load it. Choose a GGUF speech model (Parakeet, Whisper, Moonshine or Voxtral)."
+            "HyprVox can't use llama.gguf: the speech engine could not load it. Choose a GGUF speech model (Parakeet, Whisper, Moonshine or Voxtral)."
         )
     }
 

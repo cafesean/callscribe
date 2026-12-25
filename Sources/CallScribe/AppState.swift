@@ -72,13 +72,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 enum LoginItem {
     static var enabled: Bool { SMAppService.mainApp.status == .enabled }
+    /// The app bundle path Start at Login was last registered for (UserDefaults).
+    static let pathKey = "loginItemBundlePath"
 
     static func set(_ on: Bool) {
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            UserDefaults.standard.set(on ? Bundle.main.bundlePath : nil, forKey: pathKey)
         } catch {
             NSLog("CallScribe: login item change failed: \(error.localizedDescription)")
         }
+    }
+
+    /// The app was renamed (CallScribe.app to HyprVox.app) or moved: when Start at Login is on and
+    /// the bundle it was registered for is gone or unknown, register again so login opens this copy.
+    static func followAppMove() {
+        let recorded = UserDefaults.standard.string(forKey: pathKey)
+        let current = Bundle.main.bundlePath
+        guard needsRegisterAgain(
+            enabled: enabled, recordedPath: recorded, currentPath: current,
+            recordedPathExists: recorded.map { FileManager.default.fileExists(atPath: $0) } ?? false
+        ) else { return }
+        try? SMAppService.mainApp.unregister()
+        set(true)
+    }
+
+    /// A recorded path that still exists is another copy (a dev build, say): leave it alone.
+    static func needsRegisterAgain(enabled: Bool, recordedPath: String?, currentPath: String,
+                                   recordedPathExists: Bool) -> Bool {
+        guard enabled, recordedPath != currentPath else { return false }
+        return recordedPath == nil || !recordedPathExists
     }
 }
 

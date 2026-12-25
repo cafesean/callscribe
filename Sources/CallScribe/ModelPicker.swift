@@ -109,11 +109,11 @@ struct ModelRow: Equatable, Identifiable {
 
 /// The plain error texts of "Use a model file…".
 enum ModelFileCheck {
-    static let notGGUF = "CallScribe can't use this file: it is not a GGUF model. Choose a .gguf speech model file."
-    static let unreadable = "CallScribe can't read this file. Choose a .gguf speech model file you can open."
+    static let notGGUF = "HyprVox can't use this file: it is not a GGUF model. Choose a .gguf speech model file."
+    static let unreadable = "HyprVox can't read this file. Choose a .gguf speech model file you can open."
 
     static func engineFailed(_ name: String) -> String {
-        "CallScribe can't use \(name): the speech engine could not load it. Choose a GGUF speech model (Parakeet, Whisper, Moonshine or Voxtral)."
+        "HyprVox can't use \(name): the speech engine could not load it. Choose a GGUF speech model (Parakeet, Whisper, Moonshine or Voxtral)."
     }
 
     /// The problem with a picked file before the engine tries it (name and first bytes), or nil.

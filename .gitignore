@@ -5,3 +5,6 @@ dist/
 .DS_Store
 Vendor/
 .claude/
+Vendor
+ios/*.xcodeproj
+ios/build/

@@ -93,7 +93,7 @@ struct HistoryView: View {
     }
 }
 
-private struct HistoryRow: View {
+struct HistoryRow: View {
     let entry: DictationEntry
     let copied: Bool
 

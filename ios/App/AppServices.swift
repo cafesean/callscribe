@@ -120,7 +120,13 @@ final class AppServices: ObservableObject {
     private func showGoBack() {
         guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
         hideGoBack()
-        let window = PassThroughWindow(windowScene: scene)
+        // A window only as tall as the card: taps on the card (its close button) land here, taps
+        // below it reach the app. (A full-screen pass-through window dropped every tap, close
+        // button included, because SwiftUI draws the whole card in one view: owner, 2026-12-25.)
+        let window = UIWindow(windowScene: scene)
+        let bounds = scene.coordinateSpace.bounds
+        let top = scene.windows.first?.safeAreaInsets.top ?? 59
+        window.frame = CGRect(x: 0, y: 0, width: bounds.width, height: top + 230)
         window.windowLevel = .alert
         window.backgroundColor = .clear
         let host = UIHostingController(rootView: GoBackCard(length: sessionLength) { [weak self] in self?.hideGoBack() })
@@ -188,14 +194,6 @@ struct GoBackCard: View {
     private var detail: String {
         let span = length == .always ? "until you stop it" : "for \(length.title)"
         return "Listening session on \(span). Tap the back link at the top left, then tap the mic on the HyprVox keyboard."
-    }
-}
-
-/// Lets touches outside the card reach the app below.
-private final class PassThroughWindow: UIWindow {
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        let view = super.hitTest(point, with: event)
-        return view === rootViewController?.view ? nil : view
     }
 }
 

@@ -68,7 +68,10 @@ struct HistoryView: View {
             .toolbar {
                 if !model.entries.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("Clear all", role: .destructive) { confirmClear = true }
+                        // Red as mocked (destructive): the iOS 26 toolbar draws a destructive role in white.
+                        Button(role: .destructive) { confirmClear = true } label: {
+                            Text("Clear all").foregroundStyle(.red)
+                        }
                     }
                 }
             }

@@ -23,7 +23,8 @@ final class NoteRecorder: ObservableObject {
     @Published private(set) var transcribing: [UUID: Double] = [:]
     @Published var message: String?
 
-    static let waveBars = 28
+    /// 44 bars, as the mocked wave (iphone-device-size.html rec.wave).
+    static let waveBars = 44
     let store: NoteStore
     private var spool: AudioSpool?
     private var queue: [UUID] = []

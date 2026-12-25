@@ -1,21 +1,27 @@
 import CallScribeKit
 import SwiftUI
 
-/// The voice wave: one bar per level, newest on the right.
+/// The voice wave: one bar per level, newest on the right. Mocked shape (notetaker-and-models.html .wave,
+/// iphone-device-size.html rec.wave): thin round-ended bars, 3 pt apart, the width shared out, 6 to 28 pt high
+/// in a 32 pt row.
 struct WaveView: View {
     let levels: [Float]
     var color: Color = .primary
+    var gap: CGFloat = 3
+    var minBar: CGFloat = 6
+    var maxBar: CGFloat = 28
 
     var body: some View {
         GeometryReader { geo in
             let count = max(1, levels.count)
-            let gap: CGFloat = 2
-            let width = max(1.5, (geo.size.width - gap * CGFloat(count - 1)) / CGFloat(count))
+            let width = max(1, (geo.size.width - gap * CGFloat(count - 1)) / CGFloat(count))
+            let top = min(maxBar, geo.size.height)
+            let low = min(minBar, top)
             HStack(alignment: .center, spacing: gap) {
                 ForEach(Array(levels.enumerated()), id: \.offset) { _, level in
-                    Capsule()
+                    RoundedRectangle(cornerRadius: min(2, width / 2), style: .circular)
                         .fill(color)
-                        .frame(width: width, height: max(3, geo.size.height * CGFloat(level)))
+                        .frame(width: width, height: low + (top - low) * CGFloat(min(1, max(0, level))))
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
@@ -92,7 +98,7 @@ struct RecordingCard: View {
                     Text(compact ? "Recording a note" : "Recording · on this phone")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    WaveView(levels: compact ? Array(recorder.levels.suffix(16)) : recorder.levels)
+                    WaveView(levels: compact ? Array(recorder.levels.suffix(16)) : recorder.levels, gap: 2, minBar: 3)
                         .frame(height: compact ? 16 : 28)
                         .overlay(Color.clear.accessibilityElement().accessibilityLabel("Voice level").accessibilityIdentifier("rec.wave"))
                 }

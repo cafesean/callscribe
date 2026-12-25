@@ -39,13 +39,22 @@ enum ProofLaunch {
 
     static var openModelPicker: Bool { has("-proofModelPicker") }
 
+    /// Runs before the first screen loads, so the screens read the seeded rows at once.
+    @MainActor
+    static func prepare() {
+        guard !prepared else { return }
+        prepared = true
+        if has("-proofSeedHistory") { seedHistory() }
+    }
+
+    @MainActor private static var prepared = false
+
     @MainActor
     static func run(openNote: (UUID) -> Void) async {
         guard !args.isEmpty else { return }
         if let id = value("-proofDownload"), let entry = ModelLibrary.shared.store.catalog.entry(id) {
             ModelLibrary.shared.download(entry)
         }
-        if has("-proofSeedHistory") { seedHistory() }
         if let path = value("-proofKeyboardOut") { AppGroup.defaults.set(path, forKey: "proofKeyboardOut") }
         if let path = value("-proofImportFile") { ModelLibrary.shared.importFile(URL(fileURLWithPath: path)) }
         if has("-proofNoteFromSelftest"), let wav = Bundle.main.url(forResource: "selftest", withExtension: "wav") {
@@ -74,14 +83,15 @@ enum ProofLaunch {
 
     @MainActor
     private static func seedHistory() {
+        // Always the same rows (a run of the keyboard proof adds its own), newest three as in the mockup.
         let store = HistoryStore()
-        guard store.read().isEmpty else { return }
+        try? store.clear()
         let now = Date()
         let samples: [(TimeInterval, String?, String, DictationOutcome)] = [
             (-26 * 3600, "Mail", "Thanks, I'll send the deck tonight.", .typed),
-            (-4 * 3600, "Notes", "Buy milk, eggs and coffee", .typed),
-            (-40 * 60, "Slack", "Ship it after the review", .copiedOnly),
-            (-25 * 60, nil, "Search for flights to Bali next Friday", .failed),
+            (-60 * 60, nil, "Search for flights to Bali next Friday", .failed),
+            (-30 * 60, "Notes", "Buy milk, eggs and coffee", .typed),
+            (-5 * 60, "Slack", "Ship it after the review", .copiedOnly),
             (-3 * 60, "Messages", "Yes, I'll book a table for four", .typed),
         ]
         for (offset, app, text, outcome) in samples {

@@ -16,21 +16,23 @@ struct DictationHomeView: View {
     var body: some View {
         NavigationStack {
             Form {
+                // Approved frame: the title line with the switch, then the status line under it, full width.
                 Section {
-                    Toggle(isOn: Binding(
-                        get: { services.sessionOn },
-                        set: { $0 ? services.startSession(length: length) : services.stopSession() }
-                    )) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Listening session")
-                            TimelineView(.periodic(from: .now, by: 30)) { context in
-                                Text(Self.sessionText(on: services.sessionOn, endsAt: services.sessionEndsAt, length: length, now: context.date))
-                                    .font(.footnote).foregroundStyle(.secondary)
-                                    .accessibilityIdentifier("dict.sessionText")
-                            }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle("Listening session", isOn: Binding(
+                            get: { services.sessionOn },
+                            set: { $0 ? services.startSession(length: length) : services.stopSession() }
+                        ))
+                        .accessibilityIdentifier("dict.session")
+                        TimelineView(.periodic(from: .now, by: 30)) { context in
+                            Text(Self.sessionText(on: services.sessionOn, endsAt: services.sessionEndsAt, length: length, now: context.date))
+                                .font(.footnote).foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .accessibilityIdentifier("dict.sessionText")
                         }
                     }
-                    .accessibilityIdentifier("dict.session")
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("dict.sessionCard")
                 }
 
                 if !Self.keyboardAdded {
@@ -47,7 +49,7 @@ struct DictationHomeView: View {
                 }
 
                 Section {
-                    let recent = Array(history.rows("").prefix(5))
+                    let recent = Array(history.rows("").prefix(3))
                     if recent.isEmpty {
                         Text("Your dictations show here.").foregroundStyle(.secondary)
                     } else {
@@ -55,12 +57,12 @@ struct DictationHomeView: View {
                             Button { copy(entry) } label: { HistoryRow(entry: entry, copied: copied == entry.id) }
                                 .buttonStyle(.plain)
                         }
-                        NavigationLink("See all") { HistoryView() }
                     }
                 } header: {
-                    Text("History")
+                    SectionTitle("History")
                 }
             }
+            .listRowSpacing(HistoryRow.cardGap)
             .navigationTitle("HyprVox")
             .recordingBanner()
             .onAppear { history.reload() }

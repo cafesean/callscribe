@@ -9,6 +9,8 @@ struct RootView: View {
     @State private var tab = ProofLaunch.tab ?? .dictation
     @State private var notePath: [UUID] = []
 
+    init() { ProofLaunch.prepare() }
+
     var body: some View {
         TabView(selection: $tab) {
             DictationHomeView()

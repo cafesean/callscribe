@@ -53,6 +53,7 @@ struct HistoryView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .listRowSpacing(HistoryRow.cardGap)
             .overlay {
                 if model.entries.isEmpty {
                     ContentUnavailableView("No dictations yet", systemImage: "clock",
@@ -93,7 +94,20 @@ struct HistoryView: View {
     }
 }
 
+/// A section title as the approved frames draw it: semibold, primary colour, not upper case.
+struct SectionTitle: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text).font(.headline).foregroundStyle(Color.primary).textCase(nil)
+    }
+}
+
 struct HistoryRow: View {
+    /// The approved frames draw each row as its own card, 8 px apart at 300 px wide (11 pt on the phone).
+    static let cardGap: CGFloat = 11
+
     let entry: DictationEntry
     let copied: Bool
 
@@ -102,7 +116,7 @@ struct HistoryRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(HistoryList.caption(entry))
                     .font(.footnote)
-                    .foregroundStyle(HistoryList.needsAttention(entry.outcome) ? Color.orange : Color.secondary)
+                    .foregroundStyle(.secondary)
                     .accessibilityIdentifier("row.caption")
                 Text(entry.text.isEmpty ? "(nothing heard)" : entry.text)
                     .foregroundStyle(entry.text.isEmpty ? .secondary : .primary)

@@ -1,12 +1,31 @@
 import CallScribeKit
 import SwiftUI
 
-/// Settings: speech model, dictation options, history keep-for.
-struct SettingsView: View {
-    @ObservedObject private var library = ModelLibrary.shared
+/// The listening session length and the mic button mode (Settings, and Speech model as in the approved frame).
+struct DictationSettingsRows: View {
     @ObservedObject private var services = AppServices.shared
     @AppStorage("sessionLength", store: AppGroup.defaults) private var lengthRaw = SessionLength.fifteenMinutes.rawValue
     @AppStorage(ActiveModel.dictationModeKey, store: AppGroup.defaults) private var modeRaw = DictationMode.toggle.rawValue
+
+    var body: some View {
+        Picker("Listening session", selection: Binding(
+            get: { SessionLength(rawValue: lengthRaw) ?? .fifteenMinutes },
+            set: { next in
+                lengthRaw = next.rawValue
+                if services.sessionOn { services.startSession(length: next) }
+            }
+        )) {
+            ForEach(SessionLength.allCases, id: \.self) { Text($0.uiTitle).tag($0) }
+        }
+        Picker("How the mic button works", selection: $modeRaw) {
+            ForEach([DictationMode.toggle, .hold], id: \.self) { Text($0.uiTitle).tag($0.rawValue) }
+        }
+    }
+}
+
+/// Settings: speech model, dictation options, history keep-for.
+struct SettingsView: View {
+    @ObservedObject private var library = ModelLibrary.shared
     @AppStorage(SharedKey.historyKeepDays, store: AppGroup.defaults) private var keepDays = HistoryKeep.defaultDays
     @State private var path: [String] = ProofLaunch.openModelPicker ? ["models"] : []
 
@@ -21,20 +40,7 @@ struct SettingsView: View {
                     Text("Dictation and Notetaker use this model. It runs on this iPhone; nothing is sent anywhere.")
                 }
 
-                Section("Dictation") {
-                    Picker("Listening session", selection: Binding(
-                        get: { SessionLength(rawValue: lengthRaw) ?? .fifteenMinutes },
-                        set: { next in
-                            lengthRaw = next.rawValue
-                            if services.sessionOn { services.startSession(length: next) }
-                        }
-                    )) {
-                        ForEach(SessionLength.allCases, id: \.self) { Text($0.uiTitle).tag($0) }
-                    }
-                    Picker("How the mic button works", selection: $modeRaw) {
-                        ForEach([DictationMode.toggle, .hold], id: \.self) { Text($0.uiTitle).tag($0.rawValue) }
-                    }
-                }
+                Section("Dictation") { DictationSettingsRows() }
 
                 Section {
                     Picker("Keep history for", selection: $keepDays) {

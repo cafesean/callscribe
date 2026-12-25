@@ -13,8 +13,7 @@ struct NotetakerView: View {
                 Section {
                     if recorder.isRecording {
                         RecordingCard()
-                            .padding(.vertical, 2)
-                            .listRowInsets(EdgeInsets(top: 0, leading: 1, bottom: 0, trailing: 1))
+                            .listRowInsets(EdgeInsets())
                             .listRowBackground(Color.clear)
                     } else {
                         RecordButton { Task { await recorder.start() } }
@@ -22,7 +21,7 @@ struct NotetakerView: View {
                     }
                 }
                 ForEach(NoteStore.sections(recorder.notes), id: \.title) { section in
-                    Section(section.title) {
+                    Section {
                         ForEach(section.notes) { note in
                             NavigationLink(value: note.id) { NoteRow(note: note, progress: recorder.transcribing[note.id]) }
                                 .swipeActions(edge: .trailing) {
@@ -31,10 +30,13 @@ struct NotetakerView: View {
                                     }
                                 }
                         }
+                    } header: {
+                        SectionTitle(section.title)
                     }
                 }
             }
             .listStyle(.insetGrouped)
+            .listRowSpacing(HistoryRow.cardGap)
             .navigationTitle("Notetaker")
             .navigationDestination(for: UUID.self) { id in NoteDetailView(id: id) }
             .alert("Notetaker", isPresented: Binding(get: { recorder.message != nil }, set: { if !$0 { recorder.message = nil } })) {

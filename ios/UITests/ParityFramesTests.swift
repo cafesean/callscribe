@@ -100,10 +100,8 @@ final class ParityFramesTests: XCTestCase {
         let row = app.staticTexts.matching(identifier: "row.text").firstMatch
         if row.exists { row.tap(); sleep(1) }
         log("Dictation: tap row copies (Copied shows)", app.staticTexts["Copied"].exists || app.images["checkmark"].exists || app.buttons.matching(NSPredicate(format: "label CONTAINS 'Copied'")).count > 0 || app.otherElements.matching(NSPredicate(format: "label CONTAINS 'Copied'")).count > 0)
-        let seeAll = app.buttons["See all"].firstMatch
-        if seeAll.exists { seeAll.tap(); sleep(1) }
-        log("Dictation: See all opens History", app.navigationBars["History"].exists)
-        sw.exists ? () : ()
+        let shown = app.staticTexts.matching(identifier: "row.text").count
+        log("Dictation: the newest 3 dictations show (as mocked, no See all)", shown == 3 && !app.buttons["See all"].exists, "rows \(shown)")
         app.terminate()
         let app3 = launch(["-proofTab", "dictation", "-proofSession"] + kbAdded)
         _ = app3.switches["dict.session"].waitForExistence(timeout: 10)
@@ -198,15 +196,16 @@ final class ParityFramesTests: XCTestCase {
         let asked = confirm.waitForExistence(timeout: 3)
         log("Speech model: Download asks to confirm with size", asked, asked ? confirm.label : "")
         if asked { confirm.tap() }
-        let progress = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Downloading'")).firstMatch
+        let progress = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Downloading'")).firstMatch
         let started = progress.waitForExistence(timeout: 8)
         log("Speech model: download shows progress", started, started ? progress.label : "")
         if started {
             sleep(3)
             capture(app, "model-downloading", settle: 0)
-            let stop = app.buttons["Stop download"].firstMatch
+            let stop = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Downloading'")).firstMatch
             if stop.exists { stop.tap(); sleep(2) }
-            log("Speech model: Stop download cancels it", !app.buttons["Stop download"].exists && app.buttons.matching(NSPredicate(format: "label == 'Download'")).count >= 3, "")
+            let after = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Downloading'")).count
+            log("Speech model: tap Downloading stops the download", after == 0 && app.buttons.matching(NSPredicate(format: "label == 'Download' OR label == 'Resume'")).count >= 3, "downloading buttons after tap: \(after)")
         }
         // delete a downloaded model (Moonshine, downloaded and in use): swipe left, Delete
         let moon = app.cells.containing(NSPredicate(format: "label CONTAINS 'Moonshine'")).firstMatch
@@ -277,16 +276,23 @@ final class ParityFramesTests: XCTestCase {
         if sheet { capture(app, "note-share-sheet", settle: 1) }
         log("Note: Share opens the share sheet", sheet)
         if app.buttons["Close"].exists { app.buttons["Close"].tap() }
+        // iOS 26 share sheet has no Close button: tap above it to dismiss
+        if app.navigationBars.buttons["BackButton"].firstMatch.isHittable == false {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+        }
         sleep(1)
         let back = app.navigationBars.buttons["BackButton"].firstMatch
         (back.exists ? back : app.navigationBars.buttons.firstMatch).tap(); sleep(1)
         log("Note: back to Notetaker", app.navigationBars["Notetaker"].exists)
         // swipe delete a note (the newest, made by test06 record)
-        let cells = app.cells.count
-        let target = app.cells.containing(NSPredicate(format: "label BEGINSWITH 'Note '")).firstMatch
-        (target.exists ? target : app.cells.element(boundBy: 1)).swipeLeft(); sleep(1)
-        if app.buttons["Delete"].firstMatch.exists { app.buttons["Delete"].firstMatch.tap(); sleep(1) }
-        log("Notetaker: swipe Delete removes a note", app.cells.count == cells - 1, "\(cells) -> \(app.cells.count)")
+        let noteRows = app.buttons.matching(NSPredicate(format: "label CONTAINS ' · '"))
+        let before = noteRows.count
+        let gone = noteRows.element(boundBy: 0).label
+        noteRows.element(boundBy: 0).swipeLeft(); sleep(1)
+        let del = app.buttons["Delete"].firstMatch
+        if del.exists { del.tap(); sleep(1) }
+        // the list only builds the rows in view, so check the row itself is gone
+        log("Notetaker: swipe Delete removes a note", before > 0 && !app.buttons[gone].exists, gone)
     }
 
     func test08_goBack() {

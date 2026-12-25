@@ -20,32 +20,38 @@ struct NoteDetailView: View {
         Group {
             if let note {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
+                    // Spacing from the approved frame (notetaker-and-models.html, second phone) at phone size.
+                    VStack(alignment: .leading, spacing: 0) {
                         TextField("Title", text: $title, axis: .vertical)
                             .font(.title2.bold())
                             .submitLabel(.done)
                             .onSubmit { recorder.save(id, title: title) }
-                        Text("\(note.date.formatted(date: .abbreviated, time: .shortened)) · \(NoteStore.lengthText(note.seconds))")
-                            .font(.subheadline)
+                            .accessibilityIdentifier("note.title")
+                        Text("\(Self.dateText(note.date)) · \(NoteStore.lengthText(note.seconds))")
                             .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("note.date")
+                            .padding(.top, 5)
                         Picker("Show", selection: $tab) {
                             ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }
                         .pickerStyle(.segmented)
+                        .padding(.top, 16)
                         content(note)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(14)
-                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 13)
+                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("note.body")
-                        HStack(spacing: 10) {
+                            .padding(.top, 16)
+                        HStack(spacing: 11) {
                             Button(copied ? "Copied" : "Copy") { copy(note) }
-                                .buttonStyle(.bordered)
                                 .disabled(shareText(note).isEmpty)
                             ShareLink(item: shareText(note), subject: Text(title)) { Text("Share") }
-                                .buttonStyle(.bordered)
                                 .disabled(shareText(note).isEmpty)
                         }
+                        .modifier(GrayButton())
+                        .padding(.top, 13)
                     }
                     .padding()
                 }
@@ -77,7 +83,9 @@ struct NoteDetailView: View {
             switch note.status {
             case .ready:
                 Text(note.transcript.isEmpty ? "Nothing was heard in this recording." : note.transcript)
+                    .lineSpacing(4.33) // SwiftUI: pitch = 20.33 + lineSpacing; mock 1.45 x 17 = 24.67
                     .foregroundStyle(note.transcript.isEmpty ? .secondary : .primary)
+                    .accessibilityIdentifier("note.text")
                     .textSelection(.enabled)
             case .transcribing, .recording:
                 HStack(spacing: 10) {
@@ -96,6 +104,15 @@ struct NoteDetailView: View {
                 .lineLimit(6 ... 40)
                 .focused($thoughtsFocused)
         }
+    }
+
+    /// "Today 10:30", "Yesterday 16:10", else the short date (approved frame: "Today 10:30 · 42 min").
+    static func dateText(_ date: Date, now: Date = .now) -> String {
+        let time = date.formatted(date: .omitted, time: .shortened)
+        let cal = Calendar.current
+        if cal.isDate(date, inSameDayAs: now) { return "Today \(time)" }
+        if let y = cal.date(byAdding: .day, value: -1, to: now), cal.isDate(date, inSameDayAs: y) { return "Yesterday \(time)" }
+        return "\(date.formatted(date: .abbreviated, time: .omitted)) \(time)"
     }
 
     private func shareText(_ note: Note) -> String {

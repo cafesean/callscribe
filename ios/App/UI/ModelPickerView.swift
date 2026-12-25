@@ -23,6 +23,14 @@ struct ModelPickerView: View {
                 Text("Runs on this phone; nothing is sent anywhere. Swipe left on a downloaded model to delete it.")
             }
 
+            // The approved frame has the dictation options under the model list.
+            Section {
+                DictationSettingsRows()
+            } header: {
+                // Approved frame: a small gray semibold title (12 px at 300 px wide, footnote on the phone).
+                Text("Dictation").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary).textCase(nil)
+            }
+
             Section {
                 ForEach(library.customFiles, id: \.self) { url in
                     CustomFileRow(url: url, library: library)
@@ -95,19 +103,15 @@ private struct ModelRow: View {
         case .inUse:
             InUseBadge()
         case .installed:
-            Button("Use") { library.use(entry) }.buttonStyle(.bordered).controlSize(.small)
+            Button("Use") { library.use(entry) }.modifier(GrayButton())
         case .notInstalled:
-            Button(state.title) { confirm = entry }.buttonStyle(.bordered).controlSize(.small)
-        case .downloading(let fraction):
-            HStack(spacing: 8) {
-                VStack(alignment: .trailing, spacing: 4) {
-                    Text(state.title).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
-                    ProgressView(value: fraction).frame(width: 96)
-                }
-                Button { library.cancel(entry) } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Stop download")
-            }
+            Button(state.title) { confirm = entry }.modifier(GrayButton())
+        case .downloading:
+            // Approved frame: the button reads "Downloading 42%"; tapping it stops the download.
+            Button { library.cancel(entry) } label: { Text(state.title).monospacedDigit() }
+                .modifier(GrayButton())
+                .accessibilityHint("Stops the download")
+                .accessibilityIdentifier("model.stopDownload")
         case .checking:
             HStack(spacing: 6) {
                 ProgressView().controlSize(.small)
@@ -131,7 +135,7 @@ private struct CustomFileRow: View {
             if library.activeCustom?.standardizedFileURL == url.standardizedFileURL {
                 InUseBadge()
             } else {
-                Button("Use") { library.useCustom(url) }.buttonStyle(.bordered).controlSize(.small)
+                Button("Use") { library.useCustom(url) }.modifier(GrayButton())
             }
         }
     }
@@ -143,7 +147,13 @@ private struct InUseBadge: View {
             Image(systemName: "checkmark")
             Text("In use")
         }
-        .font(.subheadline)
         .foregroundStyle(.green)
+    }
+}
+
+/// The gray row button of the approved frames (Download, Use, Copy, Share).
+struct GrayButton: ViewModifier {
+    func body(content: Content) -> some View {
+        content.buttonStyle(.bordered).controlSize(.small).tint(.gray).foregroundStyle(.primary)
     }
 }

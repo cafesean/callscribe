@@ -78,9 +78,14 @@ struct DictationSettingsTab: View {
                             Text(choice.title).tag(choice.days)
                         }
                     } label: {
-                        RowLabel(title: "Keep history for", detail: "Kept on this Mac only. Menu > History… lists it.")
+                        RowLabel(title: "Keep history for", detail: "Kept on this Mac only.")
                     }
                     .pickerStyle(.menu)
+                    LabeledContent {
+                        Button("Show History…") { HistoryWindow.shared.show() }
+                    } label: {
+                        RowLabel(title: "History", detail: "Every dictation, also when it could not be typed.")
+                    }
                 }
             }
         }

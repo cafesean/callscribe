@@ -1,14 +1,18 @@
 import CallScribeEngine
 import CallScribeKit
 import Foundation
+import UIKit
 
 /// The app's side of a keyboard dictation (IOS-05): hears start, stop and cancel from the
-/// keyboard, records through the listening session, transcribes with the active model, saves the
-/// history entry and hands the text back. The single writer of the history file and of the
-/// link's levels.json and result.json.
+/// keyboard, records through the listening session, transcribes with the active model, hands the
+/// text back and writes the history entry with what the keyboard did with it. The single writer
+/// of the link's levels.json and result.json, and of keyboard dictations in History.
 @MainActor
 final class DictationService {
     static let shared = DictationService()
+
+    /// How long the keyboard has to say it typed the text before the app copies it instead.
+    static let ackTimeout: TimeInterval = 4
 
     let models = ModelStore()
     let history = HistoryStore()
@@ -16,14 +20,24 @@ final class DictationService {
     private let session = ListeningSession.shared
     private let engine = TranscribeEngine.shared
     private var openSeq: Int?
-    private var openedAt: Date?
     private var levels: [Float] = []
+    private var pending: [Int: (entry: DictationEntry, timer: Timer)] = [:]
+    private var activated = false
 
     private init() {}
 
-    func activate() {
+    /// Old entry point; AppServices.start() is the one the app calls.
+    func activate() { AppServices.shared.start() }
+
+    /// Starts listening to the keyboard (once).
+    func activateLink() {
+        guard !activated else { return }
+        activated = true
         link.onRequest { request in
             Task { @MainActor in DictationService.shared.handle(request) }
+        }
+        link.onAck { ack in
+            Task { @MainActor in DictationService.shared.handle(ack) }
         }
         session.onLevel = { [weak self] level in self?.publish(level: level) }
         // Load the model in the background so the first dictation does not wait for it.
@@ -31,12 +45,13 @@ final class DictationService {
     }
 
     func handle(_ request: LinkRequest) {
+        NSLog("CallScribe: keyboard \(request.command.rawValue) seq \(request.seq)")
         switch request.command {
         case .start:
             do {
+                if AudioCoordinator.shared.notetakerRecording { throw KitError("Notetaker is recording") }
                 try session.beginDictation(seq: request.seq)
                 openSeq = request.seq
-                openedAt = Date()
                 levels = []
             } catch {
                 finish(LinkResult(seq: request.seq, text: "", outcome: .failed, seconds: 0, error: error.localizedDescription), save: false)
@@ -53,6 +68,15 @@ final class DictationService {
         }
     }
 
+    /// The keyboard typed the text (or could only copy it): now it goes in History.
+    func handle(_ ack: LinkAck) {
+        guard let item = pending.removeValue(forKey: ack.seq) else { return }
+        item.timer.invalidate()
+        var entry = item.entry
+        entry.outcome = ack.outcome
+        save(entry)
+    }
+
     /// The model file the next transcription uses (IOS-02: the picked model).
     func loadActiveModel() async throws {
         let entry = models.activeEntry
@@ -65,8 +89,8 @@ final class DictationService {
         let seconds = Double(samples.count) / TranscribeEngine.sampleRate
         do {
             try await loadActiveModel()
-            let text = try await engine.text(samples)
-            // The keyboard inserts the text it gets; when it cannot, it shows it to copy.
+            let text = try await engine.text(samples).trimmingCharacters(in: .whitespacesAndNewlines)
+            NSLog("CallScribe: dictation seq \(seq) done, \(text.count) characters")
             finish(LinkResult(seq: seq, text: text, outcome: text.isEmpty ? .nothingHeard : .typed, seconds: seconds), save: true)
         } catch {
             finish(LinkResult(seq: seq, text: "", outcome: .failed, seconds: seconds, error: error.localizedDescription), save: true)
@@ -74,14 +98,33 @@ final class DictationService {
     }
 
     private func finish(_ result: LinkResult, save: Bool) {
-        if save {
-            do {
-                try history.append(DictationEntry(date: result.date, text: result.text, seconds: result.seconds, outcome: result.outcome))
-            } catch {
-                NSLog("CallScribe: history append failed: \(error.localizedDescription)") // never the text
-            }
-        }
         do { try link.publish(result: result) } catch { NSLog("CallScribe: result publish failed: \(error.localizedDescription)") }
+        guard save else { return }
+        let entry = DictationEntry(date: result.date, text: result.text, seconds: result.seconds, outcome: result.outcome)
+        guard result.outcome == .typed else { return self.save(entry) }
+        // Wait for the keyboard to say it typed it; if it does not (keyboard gone), copy the text.
+        let seq = result.seq
+        let timer = Timer.scheduledTimer(withTimeInterval: Self.ackTimeout, repeats: false) { _ in
+            MainActor.assumeIsolated { DictationService.shared.ackTimedOut(seq) }
+        }
+        pending[seq] = (entry, timer)
+    }
+
+    private func ackTimedOut(_ seq: Int) {
+        guard var entry = pending.removeValue(forKey: seq)?.entry else { return }
+        UIPasteboard.general.string = entry.text
+        entry.outcome = .copiedOnly
+        NSLog("CallScribe: keyboard did not type seq \(seq), copied instead")
+        save(entry)
+    }
+
+    private func save(_ entry: DictationEntry) {
+        do {
+            try history.append(entry)
+            link.publishHistoryChanged()
+        } catch {
+            NSLog("CallScribe: history append failed: \(error.localizedDescription)") // never the text
+        }
     }
 
     private func publish(level: Float) {

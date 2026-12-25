@@ -3,10 +3,11 @@ import CallScribeEngine
 import CallScribeKit
 import Foundation
 
-/// The listening session (IOS-03): the app holds the microphone (AVAudioSession playAndRecord,
-/// background mode audio) for the chosen length so the keyboard can dictate without opening the
-/// app each time. The mic runs for the whole session (that keeps the app alive in the background
-/// and shows the orange dot), but samples are kept only while a dictation is open.
+/// The listening session (IOS-03): the app holds the microphone (through AudioCoordinator:
+/// AVAudioSession playAndRecord, background mode audio) for the chosen length so the keyboard can
+/// dictate without opening the app each time. The mic runs for the whole session (that keeps the
+/// app alive in the background and shows the orange dot), but samples are kept only while a
+/// dictation is open. The session ends by itself at the chosen length (after an open dictation).
 ///
 /// Writer of the shared defaults key listeningState (ListeningState).
 @MainActor
@@ -17,31 +18,33 @@ final class ListeningSession: ObservableObject {
 
     /// Called on the main actor about 20 times a second while a dictation is open.
     var onLevel: ((Float) -> Void)?
-    /// Called when the session ends by itself (length reached, interruption failed).
+    /// Called when the session ends by itself (length reached, mic lost).
     var onEnded: (() -> Void)?
 
-    private let audio = AVAudioEngine()
+    private let audio = AudioCoordinator.shared
     private let capture = CaptureBuffer()
+    private var sinkID: UUID?
     private var endTimer: Timer?
-    private var observers: [NSObjectProtocol] = []
     private let defaults: UserDefaults
+    private let testAudio = TestAudio.fromLaunchArguments()
 
     init(defaults: UserDefaults = AppGroup.defaults) {
         self.defaults = defaults
         var saved = ListeningState.load(from: defaults)
-        // A session from an earlier launch is gone: the mic stopped with that process.
-        if saved.active {
+        // A session (or note) from an earlier launch is gone: the mic stopped with that process.
+        if saved.active || saved.recordingSeq != nil || saved.notetakerRecording {
             saved = ListeningState(length: saved.length)
             saved.save(to: defaults)
         }
         state = saved
-        let center = NotificationCenter.default
-        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
-            MainActor.assumeIsolated { self?.interrupted(note) }
-        })
-        observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.restartAudio() }
-        })
+        audio.onInterruptionBegan.append { [weak self] in
+            if self?.isRecording == true { self?.cancelDictation() }
+        }
+        audio.onLost.append { [weak self] in
+            guard let self, self.isLive else { return }
+            self.stop()
+            self.onEnded?()
+        }
     }
 
     var isLive: Bool { state.isLive() }
@@ -55,24 +58,45 @@ final class ListeningSession: ObservableObject {
 
     /// Starts (or restarts with a new length) the session. Needs the app in front (iOS rule).
     func start(length: ListeningState.Length) throws {
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetooth])
-        try session.setActive(true)
-        try startAudio()
+        if sinkID == nil {
+            do {
+                try audio.acquire(.session)
+                let capture = capture
+                sinkID = audio.addSink { [weak self] buffer in
+                    guard let level = capture.append(buffer) else { return }
+                    Task { @MainActor in self?.onLevel?(level) }
+                }
+            } catch {
+                // Simulator without a mic in the test lane: the test audio stands in for it.
+                guard testAudio != nil else { throw error }
+                NSLog("CallScribe: no microphone, using the test audio")
+            }
+        }
         let now = Date()
-        write(ListeningState(active: true, length: length, startedAt: now, endsAt: length.seconds.map { now.addingTimeInterval($0) }))
+        var next = ListeningState(active: true, length: length, startedAt: now, endsAt: length.seconds.map { now.addingTimeInterval($0) })
+        next.notetakerRecording = state.notetakerRecording
+        write(next)
         scheduleEnd()
+        NSLog("CallScribe: listening session on (\(length.rawValue))")
     }
 
-    /// Ends the session: mic off, orange dot gone.
+    /// Ends the session: mic off (unless a note records), orange dot gone.
     func stop() {
         endTimer?.invalidate()
         endTimer = nil
         capture.close()
-        audio.inputNode.removeTap(onBus: 0)
-        audio.stop()
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        write(ListeningState(length: state.length))
+        if let sinkID { audio.removeSink(sinkID) }
+        sinkID = nil
+        audio.release(.session)
+        write(ListeningState(length: state.length, notetakerRecording: state.notetakerRecording))
+        NSLog("CallScribe: listening session off")
+    }
+
+    /// AudioCoordinator's Notetaker flag, shown by the keyboard.
+    func setNotetakerRecording(_ on: Bool) {
+        var next = state
+        next.notetakerRecording = on
+        write(next)
     }
 
     // MARK: Dictation
@@ -80,7 +104,9 @@ final class ListeningSession: ObservableObject {
     /// Opens a dictation: from now on mic samples are kept (16 kHz mono).
     func beginDictation(seq: Int) throws {
         guard isLive else { throw KitError("The listening session is not on") }
-        capture.open(converter: Audio16k.Converter(from: audio.inputNode.outputFormat(forBus: 0)))
+        if state.notetakerRecording { throw KitError("Notetaker is recording") }
+        if sinkID != nil { capture.open(converter: Audio16k.Converter(from: audio.inputFormat)) }
+        testAudio?.begin { [weak self] level in self?.onLevel?(level) }
         var next = state
         next.recordingSeq = seq
         write(next)
@@ -88,7 +114,8 @@ final class ListeningSession: ObservableObject {
 
     /// Closes the dictation and returns its samples.
     func endDictation() -> [Float] {
-        let samples = capture.close()
+        var samples = capture.close()
+        if let testAudio { samples = testAudio.end() }
         var next = state
         next.recordingSeq = nil
         write(next)
@@ -99,75 +126,26 @@ final class ListeningSession: ObservableObject {
 
     // MARK: Internals
 
-    private func startAudio() throws {
-        if audio.isRunning { return }
-        let input = audio.inputNode
-        let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0 else { throw KitError("No microphone input") }
-        input.removeTap(onBus: 0)
-        let capture = capture
-        input.installTap(onBus: 0, bufferSize: AVAudioFrameCount(format.sampleRate / 20), format: format) { [weak self] buffer, _ in
-            guard let level = capture.append(buffer) else { return }
-            Task { @MainActor in self?.onLevel?(level) }
-        }
-        audio.prepare()
-        try audio.start()
-    }
-
-    private func restartAudio() {
-        guard isLive else { return }
-        audio.stop()
-        do { try start(length: state.length) } catch {
-            NSLog("CallScribe: session restart failed: \(error.localizedDescription)")
-            stop()
-            onEnded?()
-        }
-    }
-
-    private func interrupted(_ note: Notification) {
-        guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-              let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
-        switch type {
-        case .began:
-            if isRecording { cancelDictation() }
-        case .ended:
-            guard isLive else { return }
-            do {
-                try AVAudioSession.sharedInstance().setActive(true)
-                try startAudio()
-            } catch {
-                NSLog("CallScribe: resume after interruption failed: \(error.localizedDescription)")
-                stop()
-                onEnded?()
-            }
-        @unknown default:
-            break
-        }
-    }
-
     private func scheduleEnd() {
         endTimer?.invalidate()
         guard let endsAt = state.endsAt else { return }
         endTimer = Timer.scheduledTimer(withTimeInterval: max(0, endsAt.timeIntervalSinceNow), repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                if self.isRecording { return self.scheduleEndAfterDictation() }
-                self.stop()
-                self.onEnded?()
-            }
+            MainActor.assumeIsolated { self?.lengthReached() }
         }
     }
 
-    /// The length ran out mid-dictation: let the dictation finish, then end.
-    private func scheduleEndAfterDictation() {
-        endTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
-            MainActor.assumeIsolated {
-                guard let self, !self.isRecording else { return }
-                timer.invalidate()
-                self.stop()
-                self.onEnded?()
+    /// The chosen length ran out. Mid-dictation: let the dictation finish, then end.
+    private func lengthReached() {
+        guard state.active else { return }
+        if isRecording {
+            endTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.lengthReached() }
             }
+            return
         }
+        NSLog("CallScribe: listening session reached its length")
+        stop()
+        onEnded?()
     }
 
     private func write(_ next: ListeningState) {
@@ -209,5 +187,50 @@ final class CaptureBuffer: @unchecked Sendable {
         let result = samples
         samples = []
         return result
+    }
+}
+
+/// Debug-only test lane: `-dictationTestAudio <wav>` makes every dictation return that file's
+/// speech (and plays its levels as the wave), so the keyboard-to-app link is tested end to end
+/// on a simulator with no one talking. Not in Release builds.
+@MainActor
+final class TestAudio {
+    let samples: [Float]
+    private var timer: Timer?
+
+    init(samples: [Float]) { self.samples = samples }
+
+    static func fromLaunchArguments() -> TestAudio? {
+        #if DEBUG
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "-dictationTestAudio"), i + 1 < args.count else { return nil }
+        let path = args[i + 1] == "bundled" ? Bundle.main.path(forResource: "selftest", ofType: "wav") : args[i + 1]
+        guard let path, let samples = try? Audio16k.samples(of: URL(fileURLWithPath: path)) else {
+            NSLog("CallScribe: test audio not readable")
+            return nil
+        }
+        NSLog("CallScribe: test audio on (\(samples.count) samples)")
+        return TestAudio(samples: samples)
+        #else
+        return nil
+        #endif
+    }
+
+    func begin(onLevel: @escaping (Float) -> Void) {
+        var offset = 0
+        let samples = samples
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
+            let end = min(samples.count, offset + 800)
+            let level: Float = offset < end ? samples[offset..<end].withUnsafeBufferPointer { Audio16k.level($0) } : 0
+            offset = end
+            MainActor.assumeIsolated { onLevel(level) }
+        }
+    }
+
+    func end() -> [Float] {
+        timer?.invalidate()
+        timer = nil
+        return samples
     }
 }

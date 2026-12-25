@@ -1,9 +1,10 @@
 import AppKit
 import Combine
 import Foundation
+import os
 
-/// The dictation state machine (spec p1-dictation Part 4, hold-only v1). It knows only the
-/// protocols in DictationContracts.swift, so tests drive it with fakes.
+/// The dictation state machine (spec p1-dictation Part 4; hold and toggle modes, DICT-12). It
+/// knows only the protocols in DictationContracts.swift, so tests drive it with fakes.
 @MainActor
 final class Dictation: ObservableObject {
     enum State: Equatable {
@@ -23,8 +24,14 @@ final class Dictation: ObservableObject {
     /// a failure). Cleared when the next dictation starts.
     @Published private(set) var message: String?
 
-    /// Longest capture; a memory guard only (v1 has no toggle mode).
-    static let maxCaptureSeconds = 600.0
+    /// When the current capture got its first buffer (the widget's elapsed time); nil otherwise.
+    @Published private(set) var listeningSince: Date?
+
+    /// Hold: press starts, release stops. Toggle: press starts, the next press stops.
+    var mode: DictationMode = .hold
+
+    /// Longest capture (FR-11): at the cap the capture stops and what was heard is inserted.
+    nonisolated static let maxCaptureSeconds = 600.0
 
     private let engine: SpeechTranscribing
     private let makeCapture: () -> AudioCapturing
@@ -33,11 +40,13 @@ final class Dictation: ObservableObject {
     private let frontmostPID: () -> pid_t
     private let canListen: () -> Bool
     private let canPost: () -> Bool
+    private let maxCaptureSeconds: TimeInterval
 
     private var capture: AudioCapturing?
     /// Current operation id; bumping it drops every late callback or result of older operations.
     private var op = 0
     private var startTimer: Timer?
+    private var capTimer: Timer?
     /// The transcription or insertion in flight (tests await it).
     private(set) var pending: Task<Void, Never>?
 
@@ -48,7 +57,8 @@ final class Dictation: ObservableObject {
         startTimeout: TimeInterval = 2,
         frontmostPID: @escaping () -> pid_t,
         canListen: @escaping () -> Bool,
-        canPost: @escaping () -> Bool
+        canPost: @escaping () -> Bool,
+        maxCaptureSeconds: TimeInterval = Dictation.maxCaptureSeconds
     ) {
         self.engine = engine
         self.makeCapture = makeCapture
@@ -57,6 +67,7 @@ final class Dictation: ObservableObject {
         self.frontmostPID = frontmostPID
         self.canListen = canListen
         self.canPost = canPost
+        self.maxCaptureSeconds = maxCaptureSeconds
     }
 
     var isCapturing: Bool { state == .starting || state == .listening }
@@ -82,13 +93,43 @@ final class Dictation: ObservableObject {
 
     // MARK: Shortcut events
 
+    /// The shortcut's press edge. Hold: start. Toggle: start when idle, stop when capturing.
+    func pressEdge() {
+        switch mode {
+        case .hold:
+            chordActive()
+        case .toggle:
+            if state == .idle { chordActive() } else if isCapturing { chordInactive() }
+        }
+    }
+
+    /// The shortcut's release edge. Hold: stop. Toggle: ignored.
+    func releaseEdge() {
+        if mode == .hold { chordInactive() }
+    }
+
+    /// The widget's stop: while capturing, stop and insert (both modes).
+    func stopFromWidget() {
+        chordInactive()
+    }
+
+    /// The widget's cancel: the same as Esc.
+    func cancelFromWidget() {
+        escape()
+    }
+
     /// The chord became active (Idle -> Starting). Busy states ignore it.
     func chordActive() {
-        guard state == .idle else { return }
-        guard canListen() else {
-            message = "Input Monitoring is off: the shortcut cannot be watched"
+        guard state == .idle else {
+            if state != .off { log.info("shortcut ignored: busy (\(String(describing: self.state), privacy: .public))") }
             return
         }
+        guard canListen() else {
+            message = "Input Monitoring is off: the shortcut cannot be watched"
+            log.error("capture not started: Input Monitoring is off")
+            return
+        }
+        log.info("capture starting (mode \(self.mode.rawValue, privacy: .public))")
         op += 1
         let id = op
         message = nil
@@ -98,7 +139,7 @@ final class Dictation: ObservableObject {
         capture.onFailure = { [weak self] reason in self?.captureFailed(id, reason) }
         state = .starting
         do {
-            try capture.start(inputUID: nil, maxSeconds: Self.maxCaptureSeconds)
+            try capture.start(inputUID: nil, maxSeconds: maxCaptureSeconds)
         } catch {
             captureFailed(id, "Microphone did not start: \(error.localizedDescription)")
             return
@@ -107,16 +148,28 @@ final class Dictation: ObservableObject {
         startTimer = Timer.scheduledTimer(withTimeInterval: startTimeout, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.startTimedOut(id) }
         }
+        capTimer = Timer.scheduledTimer(withTimeInterval: maxCaptureSeconds, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.capReached(id) }
+        }
     }
 
     /// The chord became inactive: Starting/Listening -> Transcribing.
     func chordInactive() {
+        stopAndTranscribe(note: nil)
+    }
+
+    /// Stop capture and transcribe; note is the message shown after a plain paste (the cap).
+    private func stopAndTranscribe(note: String?) {
         guard isCapturing, let capture else { return }
         let id = op
         startTimer?.invalidate()
         startTimer = nil
+        capTimer?.invalidate()
+        capTimer = nil
+        listeningSince = nil
         let pid = frontmostPID()
         let samples = capture.stop()
+        log.info("capture stopped: \(samples.count, privacy: .public) samples (\(String(format: "%.1f", Double(samples.count) / 16000), privacy: .public) s)")
         guard !samples.isEmpty else {
             finish(message: "Nothing heard")
             return
@@ -130,7 +183,7 @@ final class Dictation: ObservableObject {
             } catch {
                 result = .failure(error)
             }
-            await self?.transcribed(id, result, pid: pid)
+            await self?.transcribed(id, result, pid: pid, note: note)
         }
     }
 
@@ -138,6 +191,9 @@ final class Dictation: ObservableObject {
     /// is canceled: before Cmd+V is posted the inserter restores the clipboard and types nothing;
     /// once Cmd+V is posted it cannot be taken back.
     func escape() {
+        if isCapturing || state == .transcribing || state == .inserting {
+            log.info("canceled by Esc (\(String(describing: self.state), privacy: .public))")
+        }
         switch state {
         case .starting, .listening:
             capture?.cancel()
@@ -155,6 +211,7 @@ final class Dictation: ObservableObject {
     /// Device lost, shortcut watcher disabled, sleep or listen access lost: cancel any capture.
     func interrupt(_ reason: String) {
         guard isCapturing else { return }
+        log.error("capture interrupted: \(reason, privacy: .public)")
         capture?.cancel()
         finish(message: reason)
     }
@@ -175,10 +232,13 @@ final class Dictation: ObservableObject {
         startTimer?.invalidate()
         startTimer = nil
         state = .listening
+        listeningSince = Date()
+        log.info("capture ready")
     }
 
     private func captureFailed(_ id: Int, _ reason: String) {
         guard id == op, isCapturing else { return }
+        log.error("capture failed: \(reason, privacy: .public)")
         capture?.cancel()
         finish(message: reason)
     }
@@ -186,14 +246,27 @@ final class Dictation: ObservableObject {
     private func startTimedOut(_ id: Int) {
         guard id == op, state == .starting else { return }
         capture?.cancel()
+        log.error("capture failed: no audio within \(self.startTimeout, privacy: .public) s")
         finish(message: "Microphone did not start within \(Int(startTimeout)) s")
     }
 
-    private func transcribed(_ id: Int, _ result: Result<[Segment], Error>, pid: pid_t) async {
-        guard id == op, state == .transcribing else { return } // canceled or turned off meanwhile
+    /// FR-11: the capture reached its cap; stop and insert what was heard.
+    private func capReached(_ id: Int) {
+        guard id == op, isCapturing else { return }
+        let limit = maxCaptureSeconds >= 60 ? "\(Int(maxCaptureSeconds / 60))-minute" : "\(Int(maxCaptureSeconds))-second"
+        log.info("capture reached the \(limit, privacy: .public) cap")
+        stopAndTranscribe(note: "Stopped at the \(limit) limit")
+    }
+
+    private func transcribed(_ id: Int, _ result: Result<[Segment], Error>, pid: pid_t, note: String?) async {
+        guard id == op, state == .transcribing else { // canceled or turned off meanwhile
+            log.info("transcript dropped (canceled)")
+            return
+        }
         let text: String
         switch result {
         case .failure(let error):
+            log.error("transcription failed: \(error.localizedDescription, privacy: .public)")
             finish(message: "Dictation failed: \(error.localizedDescription)")
             return
         case .success(let segments):
@@ -201,6 +274,7 @@ final class Dictation: ObservableObject {
                 .filter { !$0.isEmpty }
                 .joined(separator: " ")
         }
+        log.info("transcript length \(text.count, privacy: .public) characters") // never the words
         guard !text.isEmpty else {
             finish(message: "Nothing heard")
             return
@@ -208,13 +282,19 @@ final class Dictation: ObservableObject {
         state = .inserting
         lastText = text
         let outcome = await inserter.insert(text, expectedPID: pid, canPost: canPost())
-        guard id == op, state == .inserting else { return }
+        guard id == op, state == .inserting else {
+            log.info("insert ended after cancel")
+            return
+        }
         switch outcome {
         case .pasted:
-            finish(message: nil)
+            log.info("insert: pasted (pid \(pid, privacy: .public))")
+            finish(message: note)
         case .copiedOnly(let why):
+            log.error("insert: copied only: \(why, privacy: .public)")
             finish(message: "Copied to the clipboard, not typed: \(why)")
         case .failed(let why):
+            log.error("insert failed: \(why, privacy: .public)")
             finish(message: "Could not insert the text (use Copy Last Dictation): \(why)")
         }
     }
@@ -230,8 +310,13 @@ final class Dictation: ObservableObject {
         op += 1
         startTimer?.invalidate()
         startTimer = nil
+        capTimer?.invalidate()
+        capTimer = nil
+        listeningSince = nil
         pending = nil
     }
+
+    private var log: Logger { DictationLog.logger }
 }
 
 /// Owns everything dictation runs on: permissions, the shortcut watcher, the state machine and the
@@ -244,6 +329,12 @@ final class DictationController: ObservableObject {
     @Published private(set) var isOn = false
     /// A shortcut-watcher problem shown in the menu (could not create or restart the tap).
     @Published private(set) var note: String?
+    /// The combo that starts dictation (DICT-11), saved in Prefs.
+    @Published private(set) var shortcut: DictationShortcut
+    /// Hold or toggle (DICT-12), saved in Prefs.
+    @Published private(set) var mode: DictationMode
+    /// True while the Settings shortcut recorder is open: the watcher is paused.
+    private(set) var recorderActive = false
 
     let permissions: DictationPermissions
     private(set) var dictation: Dictation?
@@ -261,7 +352,16 @@ final class DictationController: ObservableObject {
         permissions = DictationPermissions(probe: probe)
         self.makeWatcher = makeWatcher
         self.defaults = defaults
+        shortcut = Prefs.dictationShortcut(in: defaults)
+        mode = Prefs.dictationMode(in: defaults)
         forwarding.append(permissions.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() })
+        forwarding.append(permissions.$capabilities.removeDuplicates().dropFirst().sink { [weak self] caps in
+            if self?.isOn == true { Self.logPermissions(caps, "changed") }
+        })
+    }
+
+    private static func logPermissions(_ caps: DictationCapabilities, _ when: String) {
+        DictationLog.logger.info("permissions \(when, privacy: .public): mic \(caps.microphone, privacy: .public), listen \(caps.listen, privacy: .public), post \(caps.post, privacy: .public)")
     }
 
     /// Gives the controller the engine, capture and inserter. Call once at launch, before
@@ -281,6 +381,7 @@ final class DictationController: ObservableObject {
             canListen: { [weak self] in self?.permissions.refresh().listen ?? false },
             canPost: { [weak self] in self?.permissions.refresh().post ?? false }
         )
+        dictation.mode = mode
         self.dictation = dictation
         forwarding.append(dictation.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() })
         if wasOn { start() }
@@ -310,6 +411,7 @@ final class DictationController: ObservableObject {
         isOn = true
         note = nil
         permissions.askIfNeeded()
+        Self.logPermissions(permissions.refresh(), "at turn-on")
         dictation.turnOn()
         installWatcherIfPossible()
         timer = Timer.scheduledTimer(withTimeInterval: Self.recheckSeconds, repeats: true) { [weak self] _ in
@@ -340,6 +442,62 @@ final class DictationController: ObservableObject {
         dictation?.copyLast()
     }
 
+    // MARK: Shortcut and mode (DICT-11, DICT-12)
+
+    /// Saves the combo and reinstalls the watcher at once (an active dictation is canceled).
+    func setShortcut(_ new: DictationShortcut) {
+        guard new.isValid else {
+            DictationLog.logger.error("shortcut refused: \(new.displayName, privacy: .public)")
+            return
+        }
+        Prefs.setDictationShortcut(new, in: defaults)
+        guard new != shortcut else { return }
+        shortcut = new
+        DictationLog.logger.info("shortcut set: \(new.displayName, privacy: .public)")
+        if let watcher {
+            dictation?.interrupt("The shortcut changed; dictation canceled")
+            watcher.remove()
+            self.watcher = nil
+        }
+        installWatcherIfPossible()
+    }
+
+    /// Saves the mode; an active capture is canceled (its stop gesture would change under it).
+    func setMode(_ new: DictationMode) {
+        Prefs.setDictationMode(new, in: defaults)
+        guard new != mode else { return }
+        mode = new
+        DictationLog.logger.info("mode set: \(new.rawValue, privacy: .public)")
+        dictation?.interrupt("The dictation mode changed; dictation canceled")
+        dictation?.mode = new
+    }
+
+    /// The Settings recorder opened or closed: pause the watcher so the keys pressed there do
+    /// not start a dictation; on close the chord must be released before it starts again.
+    func setRecorderActive(_ on: Bool) {
+        recorderActive = on
+        watcher?.isSuspended = on
+    }
+
+    // MARK: Widget (DICT-13)
+
+    /// Capturing: stop and insert (the same as a release, or the second press in toggle mode).
+    func stopFromWidget() {
+        dictation?.stopFromWidget()
+    }
+
+    /// The same as Esc.
+    func cancelFromWidget() {
+        dictation?.cancelFromWidget()
+    }
+
+    /// Loudest sample since the last call while capturing (0 otherwise), for the wave.
+    func takeLevel() -> Float {
+        dictation?.takeLevel() ?? 0
+    }
+
+    var listeningSince: Date? { dictation?.listeningSince }
+
     // MARK: Menu
 
     var state: Dictation.State { dictation?.state ?? .off }
@@ -356,9 +514,16 @@ final class DictationController: ObservableObject {
         case .idle:
             if !permissions.capabilities.listen { return "Dictation: needs Input Monitoring" }
             if !permissions.capabilities.microphone { return "Dictation: needs the microphone" }
-            return "Dictation: hold Right Shift + Right Command"
+            switch mode {
+            case .hold: return "Dictation: hold \(shortcut.displayName)"
+            case .toggle: return "Dictation: press \(shortcut.displayName) to start"
+            }
         case .starting: return "Dictation: starting…"
-        case .listening: return "Dictation: listening…"
+        case .listening:
+            switch mode {
+            case .hold: return "Dictation: listening…"
+            case .toggle: return "Dictation: listening… press \(shortcut.displayName) to stop"
+            }
         case .transcribing: return "Dictation: transcribing…"
         case .inserting: return "Dictation: typing…"
         }
@@ -376,15 +541,24 @@ final class DictationController: ObservableObject {
     private func installWatcherIfPossible() {
         guard isOn, watcher == nil, permissions.capabilities.listen else { return }
         let watcher = makeWatcher()
-        watcher.onStart = { [weak self] in self?.dictation?.chordActive() }
-        watcher.onStop = { [weak self] in self?.dictation?.chordInactive() }
+        watcher.shortcut = shortcut
+        watcher.isSuspended = recorderActive
+        watcher.onStart = { [weak self] in
+            DictationLog.logger.info("chord start edge")
+            self?.dictation?.pressEdge()
+        }
+        watcher.onStop = { [weak self] in
+            DictationLog.logger.info("chord stop edge")
+            self?.dictation?.releaseEdge()
+        }
         watcher.onEscape = { [weak self] in self?.dictation?.escape() }
         watcher.onDisabled = { [weak self] reason in self?.dictation?.interrupt(reason) }
         if watcher.install() {
             self.watcher = watcher
-            note = nil
+            note = watcher.installWarning
         } else {
             note = "Could not watch the shortcut; check Input Monitoring"
+            DictationLog.logger.error("tap install failed: Input Monitoring?")
         }
     }
 

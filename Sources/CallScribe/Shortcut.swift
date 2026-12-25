@@ -18,8 +18,8 @@ struct KeyEvent: Equatable {
 struct ChordTracker {
     enum Output: Equatable { case start, stop, escape }
 
-    /// Right Shift + Right Command (fixed in v1, the same chord Handy uses by default).
-    static let defaultChord: Set<Int64> = [60, 54]
+    /// Right Shift + Right Command (the default; Settings can change it, DICT-11).
+    static let defaultChord: Set<Int64> = DictationShortcut.defaultShortcut.keys
     static let escapeKey: Int64 = 53
 
     let chord: Set<Int64>
@@ -28,9 +28,15 @@ struct ChordTracker {
     private(set) var active = false
     /// After a reset (wake, tap re-enabled) the chord must be seen inactive before it can start.
     private var armed = true
+    /// Ordinary keys whose keyDown was swallowed; their repeats and keyUp are swallowed too.
+    private var swallowed: Set<Int64> = []
 
     init(chord: Set<Int64> = ChordTracker.defaultChord) {
         self.chord = chord
+    }
+
+    init(shortcut: DictationShortcut) {
+        self.init(chord: shortcut.keys)
     }
 
     /// Modifier key code -> (class flag, device flag for that side, device flags of both sides).
@@ -62,15 +68,14 @@ struct ChordTracker {
         return flags & m.dev != 0
     }
 
-    mutating func handle(_ event: KeyEvent) -> [Output] {
-        if event.isSynthetic { return [] }
-        var out: [Output] = []
+    /// Updates a set of physically pressed keys with one event (shared with ShortcutRecording).
+    static func apply(_ event: KeyEvent, to pressed: inout Set<Int64>) {
         switch event.kind {
         case .flagsChanged:
             // Rebuild every known modifier from the flags, so a missed event heals at the next one.
             var sawEventKey = false
-            for key in Self.modifiers.keys {
-                if let down = Self.isDown(key, flags: event.flags) {
+            for key in modifiers.keys {
+                if let down = isDown(key, flags: event.flags) {
                     if down { pressed.insert(key) } else { pressed.remove(key) }
                     if key == event.keyCode { sawEventKey = true }
                 }
@@ -79,13 +84,31 @@ struct ChordTracker {
                 if pressed.contains(event.keyCode) { pressed.remove(event.keyCode) } else { pressed.insert(event.keyCode) }
             }
         case .keyDown:
-            if event.isRepeat { return [] }
             pressed.insert(event.keyCode)
-            if event.keyCode == Self.escapeKey { out.append(.escape) }
         case .keyUp:
             pressed.remove(event.keyCode)
         }
-        let held = chord.isSubset(of: pressed)
+    }
+
+    /// Modifier-only chords: every chord key held (exact sides; other keys may be held too).
+    /// Chords with an ordinary key: that key held and exactly the chord's modifier classes held,
+    /// either side (so ⌥ Space works with both Option keys and ⌘⌥ Space stays another shortcut's).
+    static func isHeld(chord: Set<Int64>, pressed: Set<Int64>) -> Bool {
+        let others = chord.subtracting(DictationShortcut.modifierKeys)
+        if others.isEmpty { return !chord.isEmpty && chord.isSubset(of: pressed) }
+        guard others.isSubset(of: pressed) else { return false }
+        let want = Set(chord.compactMap(DictationShortcut.modifierClass))
+        let have = Set(pressed.compactMap(DictationShortcut.modifierClass))
+        return want == have
+    }
+
+    mutating func handle(_ event: KeyEvent) -> [Output] {
+        if event.isSynthetic { return [] }
+        if event.kind == .keyDown, event.isRepeat { return [] }
+        var out: [Output] = []
+        Self.apply(event, to: &pressed)
+        if event.kind == .keyDown, event.keyCode == Self.escapeKey { out.append(.escape) }
+        let held = Self.isHeld(chord: chord, pressed: pressed)
         if !held { armed = true }
         let nowActive = held && armed
         if nowActive != active {
@@ -95,12 +118,37 @@ struct ChordTracker {
         return out
     }
 
+    /// handle(_:) plus the active-tap decision (DICT-11): with swallowKeys, the chord's ordinary
+    /// key is kept from the front app while the chord is active: its keyDown, its repeats and its
+    /// keyUp. Modifiers and every other key always pass.
+    mutating func process(_ event: KeyEvent, swallowKeys: Bool) -> (outputs: [Output], swallow: Bool) {
+        let outputs = handle(event)
+        guard swallowKeys, !event.isSynthetic, event.kind != .flagsChanged,
+              chord.contains(event.keyCode), !DictationShortcut.isModifier(event.keyCode) else {
+            return (outputs, false)
+        }
+        switch event.kind {
+        case .keyDown:
+            if event.isRepeat { return (outputs, swallowed.contains(event.keyCode)) }
+            if active {
+                swallowed.insert(event.keyCode)
+                return (outputs, true)
+            }
+            return (outputs, false)
+        case .keyUp:
+            return (outputs, swallowed.remove(event.keyCode) != nil)
+        case .flagsChanged:
+            return (outputs, false)
+        }
+    }
+
     /// Forget every pressed key (sleep, wake, tap disabled). With requireRelease the chord is
     /// accepted only after it has been seen released once.
     mutating func reset(requireRelease: Bool) {
         pressed = []
         active = false
         armed = !requireRelease
+        swallowed = []
     }
 }
 
@@ -112,7 +160,14 @@ protocol ShortcutWatching: AnyObject {
     var onEscape: (() -> Void)? { get set }
     /// The tap was disabled by the system (the active dictation must be canceled).
     var onDisabled: ((String) -> Void)? { get set }
+    /// The combo to watch; set before install().
+    var shortcut: DictationShortcut { get set }
+    /// While true (the Settings recorder is open) no edge fires and no key is swallowed.
+    var isSuspended: Bool { get set }
     var isInstalled: Bool { get }
+    /// Set by install() when it had to fall back to a listen-only tap for a combo with an
+    /// ordinary key (that key then also reaches the front app).
+    var installWarning: String? { get }
     /// Creates the tap; false when the system refuses it (Input Monitoring missing).
     func install() -> Bool
     func remove()
@@ -122,19 +177,28 @@ protocol ShortcutWatching: AnyObject {
     func checkHealth() -> String?
 }
 
-/// Listen-only CGEventTap on flagsChanged, keyDown and keyUp. Created only when dictation is on
-/// and Input Monitoring is granted; never posts or changes events.
+/// CGEventTap on flagsChanged, keyDown and keyUp. Created only when dictation is on and Input
+/// Monitoring is granted. Modifier-only combos use a listen-only tap. A combo with an ordinary key
+/// uses an active tap that swallows that key while the combo is active, so it is not typed into
+/// the front app (DICT-11); nothing else is ever changed.
 @MainActor
 final class ShortcutWatcher: ShortcutWatching {
     var onStart: (() -> Void)?
     var onStop: (() -> Void)?
     var onEscape: (() -> Void)?
     var onDisabled: ((String) -> Void)?
+    var shortcut = DictationShortcut.defaultShortcut
+    var isSuspended = false {
+        didSet { if isSuspended != oldValue { tracker.reset(requireRelease: true) } }
+    }
+    private(set) var installWarning: String?
 
     private var tracker = ChordTracker()
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var box: ShortcutTapBox?
+    /// True when the tap is active (may return nil to swallow).
+    private var swallowing = false
 
     var isInstalled: Bool { tap != nil }
 
@@ -143,18 +207,38 @@ final class ShortcutWatcher: ShortcutWatching {
         let types: [CGEventType] = [.flagsChanged, .keyDown, .keyUp]
         let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
         let box = ShortcutTapBox(self)
-        guard let port = CGEvent.tapCreate(
-            tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
-            eventsOfInterest: mask, callback: shortcutTapCallback,
-            userInfo: Unmanaged.passUnretained(box).toOpaque()
-        ) else { return false }
+        let wantActive = shortcut.hasNonModifierKey
+        func create(_ options: CGEventTapOptions) -> CFMachPort? {
+            CGEvent.tapCreate(
+                tap: .cgSessionEventTap, place: .headInsertEventTap, options: options,
+                eventsOfInterest: mask, callback: shortcutTapCallback,
+                userInfo: Unmanaged.passUnretained(box).toOpaque()
+            )
+        }
+        installWarning = nil
+        var port = wantActive ? create(.defaultTap) : create(.listenOnly)
+        swallowing = wantActive && port != nil
+        if wantActive, port == nil {
+            port = create(.listenOnly)
+            if port != nil {
+                installWarning = "\(shortcut.displayName) also types its key into the app: turn on Accessibility for CallScribe"
+            }
+        }
+        let name = shortcut.displayName
+        guard let port else {
+            DictationLog.logger.error("tap install failed (shortcut \(name, privacy: .public), active \(wantActive, privacy: .public))")
+            return false
+        }
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0)
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: port, enable: true)
         self.box = box
         self.tap = port
         self.source = source
+        tracker = ChordTracker(shortcut: shortcut)
         tracker.reset(requireRelease: true)
+        let kind = swallowing ? "active" : "listen-only"
+        DictationLog.logger.info("tap installed: \(kind, privacy: .public), shortcut \(name, privacy: .public)\(self.installWarning == nil ? "" : " (fell back to listen-only)", privacy: .public)")
         return true
     }
 
@@ -162,11 +246,13 @@ final class ShortcutWatcher: ShortcutWatching {
         if let tap {
             CGEvent.tapEnable(tap: tap, enable: false)
             CFMachPortInvalidate(tap)
+            DictationLog.logger.info("tap removed")
         }
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         tap = nil
         source = nil
         box = nil
+        swallowing = false
         tracker.reset(requireRelease: true)
     }
 
@@ -184,9 +270,11 @@ final class ShortcutWatcher: ShortcutWatching {
     }
 
     /// Runs on the main run loop (the tap's source is added there): record the key, hand the
-    /// outcome off asynchronously so the tap callback returns at once.
-    fileprivate func received(_ event: KeyEvent) {
-        for output in tracker.handle(event) {
+    /// outcome off asynchronously so the tap callback returns at once. Returns true to swallow.
+    fileprivate func received(_ event: KeyEvent) -> Bool {
+        if isSuspended { return false }
+        let (outputs, swallow) = tracker.process(event, swallowKeys: swallowing)
+        for output in outputs {
             let action: (() -> Void)?
             switch output {
             case .start: action = onStart
@@ -195,6 +283,7 @@ final class ShortcutWatcher: ShortcutWatching {
             }
             if let action { DispatchQueue.main.async { action() } }
         }
+        return swallow
     }
 
     fileprivate func disabledBySystem(_ type: CGEventType) {
@@ -203,6 +292,7 @@ final class ShortcutWatcher: ShortcutWatching {
         let reason = type == .tapDisabledByTimeout
             ? "The shortcut watcher was paused by macOS (timeout); dictation canceled"
             : "The shortcut watcher was paused by macOS; dictation canceled"
+        DictationLog.logger.error("tap disabled by system: \(reason, privacy: .public)")
         if let onDisabled { DispatchQueue.main.async { onDisabled(reason) } }
     }
 }
@@ -230,7 +320,8 @@ private func shortcutTapCallback(
             isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
             isSynthetic: event.getIntegerValueField(.eventSourceUserData) == SyntheticEvent.marker
         )
-        MainActor.assumeIsolated { box.watcher?.received(key) }
+        let swallow = MainActor.assumeIsolated { box.watcher?.received(key) ?? false }
+        if swallow { return nil }
     }
     return Unmanaged.passUnretained(event)
 }

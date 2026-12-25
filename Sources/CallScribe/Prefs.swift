@@ -83,6 +83,24 @@ enum Prefs {
     static var stopAfter: TimeInterval { max(2, d.double(forKey: Key.stopAfterSeconds)) }
     static var dictationEnabled: Bool { d.bool(forKey: DictationKey.enabled) }
 
+    /// The dictation shortcut, saved as JSON text (DICT-11); the default when unset or unreadable.
+    static func dictationShortcut(in defaults: UserDefaults = .standard) -> DictationShortcut {
+        defaults.string(forKey: DictationKey.shortcut).flatMap(DictationShortcut.init(json:)) ?? .defaultShortcut
+    }
+
+    static func setDictationShortcut(_ shortcut: DictationShortcut, in defaults: UserDefaults = .standard) {
+        defaults.set(shortcut.json, forKey: DictationKey.shortcut)
+    }
+
+    /// Hold (default) or toggle (DICT-12).
+    static func dictationMode(in defaults: UserDefaults = .standard) -> DictationMode {
+        defaults.string(forKey: DictationKey.mode).flatMap(DictationMode.init(rawValue:)) ?? .hold
+    }
+
+    static func setDictationMode(_ mode: DictationMode, in defaults: UserDefaults = .standard) {
+        defaults.set(mode.rawValue, forKey: DictationKey.mode)
+    }
+
     static var notesFolder: URL? {
         let path = (string(Key.notesFolder) as NSString).expandingTildeInPath
         return path.isEmpty ? nil : URL(fileURLWithPath: path, isDirectory: true)

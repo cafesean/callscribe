@@ -62,6 +62,7 @@ protocol TextInserting: AnyObject {
 enum DictationKey {
     static let enabled = "dictationEnabled"
     static let shortcut = "dictationShortcut"
+    static let mode = "dictationMode"
     static let shortcutImported = "dictationShortcutImported"
     static let holdMs = "dictationHoldMs"
     static let trailingSpace = "dictationTrailingSpace"

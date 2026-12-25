@@ -63,22 +63,6 @@ struct DictationMenuSection: View {
     }
 }
 
-/// Settings > Dictation: only the on/off switch in v1.
-struct DictationSettings: View {
-    @ObservedObject private var dictation = DictationController.shared
-
-    var body: some View {
-        Form {
-            Toggle("Dictation", isOn: Binding(
-                get: { dictation.isOn },
-                set: { dictation.setEnabled($0) }
-            ))
-            Text("Hold Right Shift + Right Command, speak, release: the text is typed where you are. Esc cancels. Turning it on asks for Input Monitoring (to see the shortcut) and Accessibility (to type). Off means no key watching and no capture.")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-    }
-}
-
 struct MenuContent: View {
     @EnvironmentObject var state: AppState
     @AppStorage(Prefs.Key.autoRecord) private var autoRecord = true
@@ -122,74 +106,30 @@ struct MenuContent: View {
     }
 }
 
+/// Settings (DICT-15): Dictation, Calls, Notes and Model, each a native grouped form. The window
+/// takes each tab's size; a tab taller than that scrolls rather than clipping.
 struct SettingsView: View {
-    @AppStorage(Prefs.Key.myName) private var myName = "Me"
-    @AppStorage(Prefs.Key.theirName) private var theirName = "Them"
+    @ObservedObject private var dictation = DictationController.shared
+    @AppStorage(Prefs.Key.autoRecord) private var autoRecord = true
     @AppStorage(Prefs.Key.notesFolder) private var notesFolder = ""
-    @AppStorage(Prefs.Key.noteNameTemplate) private var noteNameTemplate = "{date} {app} call {time}"
-    @AppStorage(Prefs.Key.noteTags) private var noteTags = "call"
-    @AppStorage(Prefs.Key.noteFrontmatter) private var noteFrontmatter = ""
-    @AppStorage(Prefs.Key.model) private var model = Prefs.defaultModel
-    @AppStorage(Prefs.Key.allowlist) private var allowlist = Prefs.defaultAllowlist
-    @AppStorage(Prefs.Key.ignoreList) private var ignoreList = Prefs.defaultIgnoreList
-    @AppStorage(Prefs.Key.startAfterSeconds) private var startAfter = 3.0
-    @AppStorage(Prefs.Key.stopAfterSeconds) private var stopAfter = 20.0
+
+    static let width: CGFloat = 540
 
     var body: some View {
         TabView {
-            Form {
-                TextField("Your name (mic track)", text: $myName)
-                TextField("Other side (call track)", text: $theirName)
-                HStack {
-                    TextField("Notes folder (empty = off)", text: $notesFolder)
-                    Button("Choose…") { chooseFolder() }
-                }
-                TextField("Note file name", text: $noteNameTemplate)
-                Text("Tokens: {date} {time} {app}").font(.caption).foregroundStyle(.secondary)
-                TextField("Note tags (comma separated)", text: $noteTags)
-                VStack(alignment: .leading) {
-                    Text("Extra frontmatter lines (YAML)")
-                    TextEditor(text: $noteFrontmatter).font(.system(.body, design: .monospaced)).frame(height: 60)
-                }
-            }
-            .tabItem { Label("Output", systemImage: "doc.text") }
-
-            Form {
-                TextField("Speech model (GGUF file or https URL)", text: $model)
-                Text("Empty = Parakeet Unified English 0.6B, reused from Handy when installed, otherwise downloaded once to ~/Library/Application Support/CallScribe/Models.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            .tabItem { Label("Transcription", systemImage: "waveform") }
-
-            Form {
-                VStack(alignment: .leading) {
-                    Text("Call apps (bundle IDs, one per line)")
-                    TextEditor(text: $allowlist).font(.system(.body, design: .monospaced)).frame(height: 140)
-                }
-                VStack(alignment: .leading) {
-                    Text("Ignore (dictation apps; name or bundle ID fragments)")
-                    TextEditor(text: $ignoreList).font(.system(.body, design: .monospaced)).frame(height: 50)
-                }
-                Stepper("Start after mic held \(Int(startAfter)) s", value: $startAfter, in: 0 ... 30)
-                Stepper("Stop after mic free \(Int(stopAfter)) s", value: $stopAfter, in: 5 ... 120, step: 5)
-            }
-            .tabItem { Label("Detection", systemImage: "phone") }
-
-            DictationSettings()
+            DictationSettingsTab()
+                .frame(width: Self.width, height: dictation.isOn ? 500 : 150)
                 .tabItem { Label("Dictation", systemImage: "mic") }
+            CallsSettingsTab()
+                .frame(width: Self.width, height: autoRecord ? 640 : 150)
+                .tabItem { Label("Calls", systemImage: "phone") }
+            NotesSettingsTab()
+                .frame(width: Self.width, height: NotesSwitch.isOn(folder: notesFolder) ? 440 : 280)
+                .tabItem { Label("Notes", systemImage: "note.text") }
+            ModelSettingsTab()
+                .frame(width: Self.width, height: 190)
+                .tabItem { Label("Model", systemImage: "waveform") }
         }
-        .padding()
-        .frame(width: 520, height: 380)
         .onAppear { NSApp.activate(ignoringOtherApps: true) }
-    }
-
-    private func chooseFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url {
-            notesFolder = url.path
-        }
     }
 }

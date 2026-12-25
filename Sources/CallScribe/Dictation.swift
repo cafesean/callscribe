@@ -253,9 +253,10 @@ final class Dictation: ObservableObject {
     /// FR-11: the capture reached its cap; stop and insert what was heard.
     private func capReached(_ id: Int) {
         guard id == op, isCapturing else { return }
-        let limit = maxCaptureSeconds >= 60 ? "\(Int(maxCaptureSeconds / 60))-minute" : "\(Int(maxCaptureSeconds))-second"
+        let limit = maxCaptureSeconds >= 60 ? "\(Int(maxCaptureSeconds / 60)) minutes" : "\(Int(maxCaptureSeconds)) seconds"
         log.info("capture reached the \(limit, privacy: .public) cap")
-        stopAndTranscribe(note: "Stopped at the \(limit) limit")
+        // Shown by the bubble and the menu after the paste (DICT-13).
+        stopAndTranscribe(note: "Stopped after \(limit); typed what was heard")
     }
 
     private func transcribed(_ id: Int, _ result: Result<[Segment], Error>, pid: pid_t, note: String?) async {

@@ -130,6 +130,7 @@ final class AppState: ObservableObject {
             engine: SpeechEngine.shared, makeCapture: { DictationCapture() }, inserter: TextInserter()
         )
         DictationController.shared.applySavedPreference()
+        RecordingBubble.shared.install(controller: DictationController.shared) // DICT-13
         AppDelegate.beforeQuit.insert({ DictationController.shared.stop() }, at: 0)
         if UserDefaults.standard.bool(forKey: DictationKey.enabled) {
             // Load the model now so the first dictation does not wait for it.

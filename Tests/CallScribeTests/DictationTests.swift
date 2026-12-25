@@ -769,7 +769,7 @@ final class DictationModeTests: XCTestCase {
         XCTAssertEqual(capture.canceled, 0, "the cap keeps the audio")
         XCTAssertEqual(inserter.inserted, ["hello world"])
         XCTAssertEqual(d.state, .idle)
-        XCTAssertEqual(d.message, "Stopped at the 0-second limit")
+        XCTAssertEqual(d.message, "Stopped after 0 seconds; typed what was heard")
         XCTAssertEqual(Dictation.maxCaptureSeconds, 600)
     }
 }

@@ -84,6 +84,41 @@ final class KeyboardLinkTests: XCTestCase {
         XCTAssertEqual(box.all.map(\.seq), [start, stop])
         XCTAssertEqual(box.all.first?.mode, .hold)
     }
+
+    /// The keyboard acks a result; the app hears each ack once; history changes reach the keyboard.
+    func testAckAndHistorySignal() throws {
+        let files = LinkFiles(directory: dir)
+        let app = AppLinkServer(files: files)
+        let keyboard = KeyboardLinkClient(files: files, defaults: defaults)
+        let gotAck = expectation(description: "app hears the ack")
+        let gotHistory = expectation(description: "keyboard hears history")
+        app.onAck { ack in
+            XCTAssertEqual(ack.seq, 7)
+            XCTAssertEqual(ack.outcome, .typed)
+            gotAck.fulfill()
+        }
+        keyboard.onHistory { gotHistory.fulfill() }
+        try keyboard.acknowledge(LinkResult(seq: 7, text: "hi", outcome: .typed, seconds: 1), outcome: .typed)
+        wait(for: [gotAck], timeout: 5)
+        app.publishHistoryChanged()
+        wait(for: [gotHistory], timeout: 5)
+        let ack = try LinkAck(seq: 2, outcome: .copiedOnly, date: Date(timeIntervalSince1970: 0))
+        XCTAssertEqual(try LinkCoding.decode(LinkAck.self, from: LinkCoding.encode(ack)), ack)
+    }
+
+    func testStateFromAnOlderBuildStillLoads() throws {
+        let old = #"{"active":true,"length":"oneHour","startedAt":"1970-01-01T00:00:00Z"}"#
+        let state = try LinkCoding.decode(ListeningState.self, from: Data(old.utf8))
+        XCTAssertTrue(state.active)
+        XCTAssertFalse(state.notetakerRecording)
+        var note = state
+        note.notetakerRecording = true
+        XCTAssertEqual(try LinkCoding.decode(ListeningState.self, from: LinkCoding.encode(note)), note)
+    }
+
+    func testStartSessionURL() {
+        XCTAssertEqual(KeyboardLinkClient.startSessionURL.absoluteString, "callscribe://start-session")
+    }
 }
 
 final class RequestBox: @unchecked Sendable {

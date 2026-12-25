@@ -8,12 +8,15 @@ import Foundation
 //   request.json  writer: the keyboard. The latest LinkRequest (start, stop, cancel).
 //   levels.json   writer: the app.      The latest LinkLevels (voice wave while recording).
 //   result.json   writer: the app.      The latest LinkResult (text for a request).
+//   ack.json      writer: the keyboard. The latest LinkAck (what the keyboard did with a result).
+// The app writes the history entry once the keyboard acks (typed) or does not ack in time
+// (copiedOnly: the app puts the text on the pasteboard), then posts "history".
 // Shared defaults key listeningState: writer the app (ListeningSession), see ListeningState.
 
 /// Darwin notification names. Posted by the writer right after it wrote its file.
 public enum LinkSignal: String, CaseIterable, Sendable {
-    case start, stop, cancel // posted by the keyboard
-    case levels, result, state // posted by the app
+    case start, stop, cancel, ack // posted by the keyboard
+    case levels, result, state, history // posted by the app
 
     public var name: String { "io.github.cafesean.callscribe.link.\(rawValue)" }
 }
@@ -82,6 +85,21 @@ public struct LinkResult: Codable, Equatable, Sendable {
     }
 }
 
+/// The keyboard's answer to a result: what it did with the text (typed, or copiedOnly when it
+/// could not reach a field).
+public struct LinkAck: Codable, Equatable, Sendable {
+    /// The result's seq.
+    public var seq: Int
+    public var outcome: DictationOutcome
+    public var date: Date
+
+    public init(seq: Int, outcome: DictationOutcome, date: Date = Date()) {
+        self.seq = seq
+        self.outcome = outcome
+        self.date = date
+    }
+}
+
 /// The listening session as the keyboard sees it. Writer: the app (ListeningSession).
 public struct ListeningState: Codable, Equatable, Sendable {
     public enum Length: String, Codable, CaseIterable, Sendable {
@@ -114,13 +132,42 @@ public struct ListeningState: Codable, Equatable, Sendable {
     public var endsAt: Date?
     /// The start seq being recorded now, if any.
     public var recordingSeq: Int?
+    /// A Notetaker recording holds the mic: the keyboard shows "Notetaker is recording".
+    public var notetakerRecording: Bool
 
-    public init(active: Bool = false, length: Length = .fifteenMinutes, startedAt: Date? = nil, endsAt: Date? = nil, recordingSeq: Int? = nil) {
+    public init(active: Bool = false, length: Length = .fifteenMinutes, startedAt: Date? = nil, endsAt: Date? = nil, recordingSeq: Int? = nil, notetakerRecording: Bool = false) {
         self.active = active
         self.length = length
         self.startedAt = startedAt
         self.endsAt = endsAt
         self.recordingSeq = recordingSeq
+        self.notetakerRecording = notetakerRecording
+    }
+
+    private enum CodingKeys: String, CodingKey { case active, length, startedAt, endsAt, recordingSeq, notetakerRecording }
+
+    /// Tolerates state saved by an older build (no notetakerRecording key).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        active = try c.decode(Bool.self, forKey: .active)
+        length = try c.decode(Length.self, forKey: .length)
+        startedAt = try c.decodeIfPresent(Date.self, forKey: .startedAt)
+        endsAt = try c.decodeIfPresent(Date.self, forKey: .endsAt)
+        recordingSeq = try c.decodeIfPresent(Int.self, forKey: .recordingSeq)
+        notetakerRecording = try c.decodeIfPresent(Bool.self, forKey: .notetakerRecording) ?? false
+    }
+
+    /// Whole minutes left (rounded up), nil when the session runs until stopped or is off.
+    public func minutesLeft(at now: Date = Date()) -> Int? {
+        guard isLive(at: now), let endsAt else { return nil }
+        return max(1, Int((endsAt.timeIntervalSince(now) / 60).rounded(.up)))
+    }
+
+    /// The keyboard's top-right label: "Session 58 min", "Session on" or "No session".
+    public func sessionLabel(at now: Date = Date()) -> String {
+        guard isLive(at: now) else { return "No session" }
+        guard let minutes = minutesLeft(at: now) else { return "Session on" }
+        return minutes >= 60 && minutes % 60 == 0 ? "Session \(minutes / 60) h" : "Session \(minutes) min"
     }
 
     /// Active and not past its end (the app may have been killed without writing "ended").
@@ -168,6 +215,7 @@ public struct LinkFiles: Sendable {
     public var request: URL { directory.appendingPathComponent("request.json") }
     public var levels: URL { directory.appendingPathComponent("levels.json") }
     public var result: URL { directory.appendingPathComponent("result.json") }
+    public var ack: URL { directory.appendingPathComponent("ack.json") }
 
     func write<T: Encodable>(_ value: T, to url: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -254,7 +302,7 @@ public final class KeyboardLinkClient: @unchecked Sendable {
     private var lastResultSeq = 0
 
     /// Opens the app to start a listening session (the keyboard opens it through its responder chain).
-    public static let startSessionURL = URL(string: "callscribe://session/start")!
+    public static let startSessionURL = URL(string: "callscribe://start-session")!
 
     public init(files: LinkFiles = LinkFiles(), defaults: UserDefaults = AppGroup.defaults) {
         self.files = files
@@ -308,6 +356,15 @@ public final class KeyboardLinkClient: @unchecked Sendable {
         }
     }
 
+    /// Tells the app what happened to a result's text (it writes the history entry).
+    public func acknowledge(_ result: LinkResult, outcome: DictationOutcome) throws {
+        try files.write(LinkAck(seq: result.seq, outcome: outcome), to: files.ack)
+        notifier.post(LinkSignal.ack.name)
+    }
+
+    /// The history file changed (the app appended or removed entries).
+    public func onHistory(_ handler: @escaping @Sendable () -> Void) { observe(.history, handler) }
+
     private func observe(_ signal: LinkSignal, _ handler: @escaping @Sendable () -> Void) {
         let token = notifier.observe(signal.name, handler)
         lock.lock()
@@ -333,10 +390,12 @@ public final class AppLinkServer: @unchecked Sendable {
     private var tokens: [DarwinNotifier.Token] = []
     private let lock = NSLock()
     private var lastSeq = 0
+    private var lastAckSeq = 0
 
     public init(files: LinkFiles = LinkFiles()) {
         self.files = files
         lastSeq = files.read(LinkRequest.self, from: files.request)?.seq ?? 0
+        lastAckSeq = files.read(LinkAck.self, from: files.ack)?.seq ?? 0
     }
 
     deinit { for token in tokens { notifier.remove(token) } }
@@ -368,6 +427,24 @@ public final class AppLinkServer: @unchecked Sendable {
         notifier.post(LinkSignal.result.name)
     }
 
+    /// The keyboard's ack for a result (each seq once).
+    public func onAck(_ handler: @escaping @Sendable (LinkAck) -> Void) {
+        let token = notifier.observe(LinkSignal.ack.name) { [weak self] in
+            guard let self, let ack = self.files.read(LinkAck.self, from: self.files.ack) else { return }
+            self.lock.lock()
+            let fresh = ack.seq > self.lastAckSeq
+            if fresh { self.lastAckSeq = ack.seq }
+            self.lock.unlock()
+            if fresh { handler(ack) }
+        }
+        lock.lock()
+        tokens.append(token)
+        lock.unlock()
+    }
+
     /// Call after ListeningState.save.
     public func publishStateChanged() { notifier.post(LinkSignal.state.name) }
+
+    /// Call after a history append, so the keyboard's strip refreshes.
+    public func publishHistoryChanged() { notifier.post(LinkSignal.history.name) }
 }

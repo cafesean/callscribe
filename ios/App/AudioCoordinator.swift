@@ -54,7 +54,7 @@ final class AudioCoordinator {
             MainActor.assumeIsolated {
                 guard let self, changed === self.engine else { return }
                 NSLog("CallScribe: audio configuration changed, restarting the mic")
-                self.restart(freshEngine: false)
+                self.restart(freshEngine: true)
             }
         })
     }
@@ -133,6 +133,8 @@ final class AudioCoordinator {
         if engine.isRunning { return }
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
+        let route = AVAudioSession.sharedInstance().currentRoute.inputs.map { "\($0.portType.rawValue)" }.joined(separator: ",")
+        NSLog("CallScribe: mic start, input \(route.isEmpty ? "none" : route), \(Int(format.sampleRate)) Hz \(format.channelCount) ch, hardware \(Int(input.inputFormat(forBus: 0).sampleRate)) Hz")
         guard format.sampleRate > 0, format.channelCount > 0 else { throw KitError("No microphone input") }
         input.removeTap(onBus: 0)
         let sinks = sinks

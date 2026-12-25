@@ -58,6 +58,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.cafesean.hyprvox
         PRODUCT_NAME: CallScribe
+        TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   CallScribe Keyboard:
     type: app-extension
@@ -91,6 +92,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.cafesean.hyprvox.keyboard
         PRODUCT_NAME: CallScribe Keyboard
+        TARGETED_DEVICE_FAMILY: "1"
   # The Kit tests on the iPhone simulator (the same files swift test runs on the Mac).
   CallScribeKitTests:
     type: bundle.unit-test

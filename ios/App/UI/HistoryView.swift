@@ -103,9 +103,11 @@ struct HistoryRow: View {
                 Text(HistoryList.caption(entry))
                     .font(.footnote)
                     .foregroundStyle(HistoryList.needsAttention(entry.outcome) ? Color.orange : Color.secondary)
+                    .accessibilityIdentifier("row.caption")
                 Text(entry.text.isEmpty ? "(nothing heard)" : entry.text)
                     .foregroundStyle(entry.text.isEmpty ? .secondary : .primary)
                     .lineLimit(4)
+                    .accessibilityIdentifier("row.text")
             }
             Spacer(minLength: 8)
             if copied {

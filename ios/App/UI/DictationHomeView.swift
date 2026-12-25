@@ -26,9 +26,11 @@ struct DictationHomeView: View {
                             TimelineView(.periodic(from: .now, by: 30)) { context in
                                 Text(Self.sessionText(on: services.sessionOn, endsAt: services.sessionEndsAt, length: length, now: context.date))
                                     .font(.footnote).foregroundStyle(.secondary)
+                                    .accessibilityIdentifier("dict.sessionText")
                             }
                         }
                     }
+                    .accessibilityIdentifier("dict.session")
                 }
 
                 if !Self.keyboardAdded {

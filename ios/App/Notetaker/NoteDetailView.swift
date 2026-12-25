@@ -36,6 +36,8 @@ struct NoteDetailView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(14)
                             .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("note.body")
                         HStack(spacing: 10) {
                             Button(copied ? "Copied" : "Copy") { copy(note) }
                                 .buttonStyle(.bordered)

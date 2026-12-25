@@ -16,6 +16,9 @@ import Foundation
 ///   -proofSession                                     start the listening session (saved length)
 ///   -proofKeyboardOut <path>                         the keyboard writes its state and element frames there (IOS-09 proof)
 ///   -proofSessionCycle <n>                            then turn it off and on n times (-proofCycleWait s apart, 2 by default)
+///   -proofOpenURL <url>                               handle that URL as if opened (callscribe://start-session shows
+///                                                     Go back; on a simulator with an older CallScribe install the
+///                                                     scheme opens that app instead)
 enum ProofLaunch {
     #if DEBUG
     private static let args = ProcessInfo.processInfo.arguments
@@ -61,6 +64,7 @@ enum ProofLaunch {
                 NSLog("CallScribe: proof session cycle \(i) of \(n)")
             }
         }
+        if let s = value("-proofOpenURL"), let url = URL(string: s) { AppServices.shared.handle(url: url) }
         if has("-proofRecord") { await NoteRecorder.shared.start() }
         if let seconds = value("-proofStopAfter").flatMap(Double.init) {
             try? await Task.sleep(for: .seconds(seconds))

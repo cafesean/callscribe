@@ -36,12 +36,14 @@ struct RecordingCard: View {
         if let recording = recorder.recording {
             HStack(spacing: 12) {
                 Circle().fill(.red).frame(width: 10, height: 10)
+                    .accessibilityElement().accessibilityLabel("Recording dot").accessibilityIdentifier("rec.dot")
                 VStack(alignment: .leading, spacing: 4) {
                     Text(compact ? "Recording a note" : "Recording · on this phone")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     WaveView(levels: compact ? Array(recorder.levels.suffix(16)) : recorder.levels)
                         .frame(height: compact ? 16 : 28)
+                        .overlay(Color.clear.accessibilityElement().accessibilityLabel("Voice level").accessibilityIdentifier("rec.wave"))
                 }
                 .contentShape(Rectangle())
                 .onTapGesture { onOpen?() }
@@ -49,6 +51,7 @@ struct RecordingCard: View {
                     Text(NoteStore.timerText(context.date.timeIntervalSince(recording.startedAt)))
                         .font(.body.monospacedDigit())
                         .accessibilityLabel("Recording time")
+                        .accessibilityIdentifier("rec.time")
                 }
                 Button {
                     recorder.stop()
@@ -60,11 +63,14 @@ struct RecordingCard: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Stop recording")
+                .accessibilityIdentifier("rec.stop")
             }
             .padding(.horizontal, 14)
             .padding(.vertical, compact ? 8 : 12)
             .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.red.opacity(0.7), lineWidth: 1))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(compact ? "rec.banner" : "rec.card")
         }
     }
 }

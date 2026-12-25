@@ -123,7 +123,8 @@ final class KeyboardModel: ObservableObject {
     func cancel() { run(panel.cancel(state: state, fullAccess: fullAccess)) }
 
     func insert(_ entry: DictationEntry) {
-        proxy?.insertText(entry.text)
+        guard let proxy else { return }
+        proxy.insertText(Self.spaced(entry.text, after: proxy.documentContextBeforeInput))
         showsHistory = false
     }
 

@@ -111,6 +111,7 @@ struct KeyboardPanelView: View {
                         .padding(.vertical, 7)
                         .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemFill)))
                     }
+                    .buttonStyle(.plain)
                     .accessibilityHint("Inserts this text")
                 }
                 Spacer(minLength: 0)
@@ -195,25 +196,63 @@ struct MicKey: View {
             }
         }
         .frame(width: 120, height: 120)
-        .contentShape(Circle())
         .opacity(disabled ? 0.5 : 1)
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in
-                    guard !pressing else { return }
-                    pressing = true
-                    model.micDown()
-                }
-                .onEnded { _ in
-                    pressing = false
-                    model.micUp()
-                }
+        .overlay(
+            TouchArea(
+                down: { pressing = true; model.micDown() },
+                up: { pressing = false; model.micUp() }
+            )
+            .clipShape(Circle())
         )
         .accessibilityElement()
         .accessibilityLabel(recording ? "Stop and type" : "Dictate")
         .accessibilityIdentifier("kb.mic")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { model.micDown(); model.micUp() }
+    }
+}
+
+/// Raw touch down and up (UIKit control events): a SwiftUI drag gesture can miss the end of a
+/// quick tap in a keyboard while the panel redraws. Up includes a cancelled touch.
+struct TouchArea: UIViewRepresentable {
+    let down: () -> Void
+    let up: () -> Void
+
+    func makeUIView(context: Context) -> UIControl {
+        let control = UIControl()
+        control.backgroundColor = .clear
+        control.addTarget(context.coordinator, action: #selector(Coordinator.down(_:)), for: .touchDown)
+        control.addTarget(context.coordinator, action: #selector(Coordinator.up(_:)), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        return control
+    }
+
+    func updateUIView(_ uiView: UIControl, context: Context) {
+        context.coordinator.onDown = down
+        context.coordinator.onUp = up
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(onDown: down, onUp: up) }
+
+    final class Coordinator: NSObject {
+        var onDown: () -> Void
+        var onUp: () -> Void
+        private var isDown = false
+        init(onDown: @escaping () -> Void, onUp: @escaping () -> Void) {
+            self.onDown = onDown
+            self.onUp = onUp
+        }
+
+        @objc func down(_ sender: UIControl) {
+            guard !isDown else { return }
+            isDown = true
+            onDown()
+        }
+
+        @objc func up(_ sender: UIControl) {
+            guard isDown else { return }
+            isDown = false
+            onUp()
+        }
     }
 }
 

@@ -199,6 +199,63 @@ final class DictationStateTests: XCTestCase {
         XCTAssertEqual(d.message, "Copied to the clipboard, not typed: Accessibility is off")
     }
 
+    // MARK: History outcomes (DICT-16)
+
+    private func run(_ d: Dictation) async -> [Dictation.Record] {
+        var records: [Dictation.Record] = []
+        d.onOutcome = { records.append($0) }
+        d.chordActive()
+        capture.onReady?()
+        d.chordInactive()
+        await d.pending?.value
+        return records
+    }
+
+    func testHistoryRecordsEachOutcome() async {
+        var d = make()
+        var got = await run(d)
+        XCTAssertEqual(got, [Dictation.Record(text: "hello world", seconds: 1, outcome: .typed, pid: 42)])
+
+        d = make()
+        inserter.outcome = .copiedOnly("Accessibility is off")
+        got = await run(d)
+        XCTAssertEqual(got.map(\.outcome), [.copiedOnly])
+
+        d = make()
+        inserter.outcome = .failed("no target")
+        let failed = await run(d)
+        XCTAssertEqual(failed.map(\.outcome), [.failed])
+        XCTAssertEqual(failed.first?.text, "hello world", "text that could not be typed is kept")
+
+        d = make()
+        engine.fails = true
+        got = await run(d)
+        XCTAssertEqual(got.map(\.outcome), [.failed])
+
+        d = make()
+        engine.segments = [Segment(start: 0, end: 1, text: " ")]
+        got = await run(d)
+        XCTAssertEqual(got.map(\.outcome), [.nothingHeard])
+    }
+
+    func testHistorySkipsEmptyCaptureAndCancel() async {
+        var d = make()
+        capture.samples = []
+        let none = await run(d)
+        XCTAssertTrue(none.isEmpty, "no audio: not kept")
+
+        d = make()
+        var records: [Dictation.Record] = []
+        d.onOutcome = { records.append($0) }
+        d.chordActive()
+        capture.onReady?()
+        d.chordInactive()
+        let task = d.pending
+        d.escape()
+        await task?.value
+        XCTAssertTrue(records.isEmpty, "Esc: not kept")
+    }
+
     func testCaptureFailureAndStartTimeoutReturnToIdle() async throws {
         let d = make(timeout: 0.05)
         d.chordActive()

@@ -30,6 +30,19 @@ final class Dictation: ObservableObject {
     /// Hold: press starts, release stops. Toggle: press starts, the next press stops.
     var mode: DictationMode = .hold
 
+    /// What one finished dictation ended with, for the history (DICT-16). Canceled dictations and
+    /// empty captures are not reported.
+    struct Record: Equatable {
+        let text: String
+        let seconds: Double
+        let outcome: DictationOutcome
+        /// The frontmost app when capture stopped.
+        let pid: pid_t
+    }
+
+    /// Called once per finished dictation (typed, copied only, failed, nothing heard with audio).
+    var onOutcome: ((Record) -> Void)?
+
     /// Longest capture (FR-11): at the cap the capture stops and what was heard is inserted.
     nonisolated static let maxCaptureSeconds = 600.0
 
@@ -171,9 +184,10 @@ final class Dictation: ObservableObject {
         let samples = capture.stop()
         log.info("capture stopped: \(samples.count, privacy: .public) samples (\(String(format: "%.1f", Double(samples.count) / 16000), privacy: .public) s)")
         guard !samples.isEmpty else {
-            finish(message: "Nothing heard")
+            finish(message: "Nothing heard") // no audio at all: not kept in the history
             return
         }
+        let seconds = (Double(samples.count) / 16000 * 10).rounded() / 10
         state = .transcribing
         let engine = self.engine
         pending = Task { [weak self] in
@@ -183,7 +197,7 @@ final class Dictation: ObservableObject {
             } catch {
                 result = .failure(error)
             }
-            await self?.transcribed(id, result, pid: pid, note: note)
+            await self?.transcribed(id, result, pid: pid, seconds: seconds, note: note)
         }
     }
 
@@ -259,7 +273,12 @@ final class Dictation: ObservableObject {
         stopAndTranscribe(note: "Stopped after \(limit); typed what was heard")
     }
 
-    private func transcribed(_ id: Int, _ result: Result<[Segment], Error>, pid: pid_t, note: String?) async {
+    private func transcribed(
+        _ id: Int, _ result: Result<[Segment], Error>, pid: pid_t, seconds: Double, note: String?
+    ) async {
+        func report(_ outcome: DictationOutcome, _ text: String) {
+            onOutcome?(Record(text: text, seconds: seconds, outcome: outcome, pid: pid))
+        }
         guard id == op, state == .transcribing else { // canceled or turned off meanwhile
             log.info("transcript dropped (canceled)")
             return
@@ -269,6 +288,7 @@ final class Dictation: ObservableObject {
         case .failure(let error):
             log.error("transcription failed: \(error.localizedDescription, privacy: .public)")
             finish(message: "Dictation failed: \(error.localizedDescription)")
+            report(.failed, "")
             return
         case .success(let segments):
             text = segments.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -278,6 +298,7 @@ final class Dictation: ObservableObject {
         log.info("transcript length \(text.count, privacy: .public) characters") // never the words
         guard !text.isEmpty else {
             finish(message: "Nothing heard")
+            report(.nothingHeard, "")
             return
         }
         state = .inserting
@@ -291,12 +312,15 @@ final class Dictation: ObservableObject {
         case .pasted:
             log.info("insert: pasted (pid \(pid, privacy: .public))")
             finish(message: note)
+            report(.typed, text)
         case .copiedOnly(let why):
             log.error("insert: copied only: \(why, privacy: .public)")
             finish(message: "Copied to the clipboard, not typed: \(why)")
+            report(.copiedOnly, text)
         case .failed(let why):
             log.error("insert failed: \(why, privacy: .public)")
             finish(message: "Could not insert the text (use Copy Last Dictation): \(why)")
+            report(.failed, text)
         }
     }
 
@@ -386,7 +410,8 @@ final class DictationController: ObservableObject {
         makeCapture: @escaping () -> AudioCapturing,
         inserter: TextInserting,
         startTimeout: TimeInterval = 2,
-        frontmostPID: @escaping () -> pid_t = { NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0 }
+        frontmostPID: @escaping () -> pid_t = { NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0 },
+        history: DictationHistory? = nil
     ) {
         let wasOn = isOn
         if wasOn { stop() }
@@ -397,6 +422,15 @@ final class DictationController: ObservableObject {
             canPost: { [weak self] in self?.permissions.refresh().post ?? false }
         )
         dictation.mode = mode
+        if let history {
+            dictation.onOutcome = { [weak history] record in
+                let app = DictationEntry.app(for: record.pid)
+                history?.append(DictationEntry(
+                    appName: app.name, bundleID: app.bundleID, text: record.text,
+                    seconds: record.seconds, outcome: record.outcome
+                ))
+            }
+        }
         self.dictation = dictation
         forwarding.append(dictation.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() })
         if wasOn { start() }

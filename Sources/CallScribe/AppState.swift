@@ -126,8 +126,10 @@ final class AppState: ObservableObject {
         termSource = Lifecycle.terminateOnSIGTERM()
         AppDelegate.beforeQuit.append { [weak self] in self?.closeForQuit() }
         // Dictation (spec p1-dictation): one engine shared with call transcripts; off until turned on.
+        DictationHistory.shared.load() // prunes past the keep-for window (DICT-16)
         DictationController.shared.configure(
-            engine: SpeechEngine.shared, makeCapture: { DictationCapture() }, inserter: TextInserter()
+            engine: SpeechEngine.shared, makeCapture: { DictationCapture() }, inserter: TextInserter(),
+            history: DictationHistory.shared
         )
         DictationController.shared.applySavedPreference()
         RecordingBubble.shared.install(controller: DictationController.shared) // DICT-13

@@ -147,6 +147,24 @@ public struct KeyboardPanel: Equatable, Sendable {
         }
     }
 
+    /// The compact keyboard's top-bar status (IOS-09): short enough for one line beside the
+    /// session label. A message ("Nothing heard", an error) shows here while not recording.
+    public var status: String {
+        switch phase {
+        case .listening(_, let holding): return holding ? "Release to type" : "Tap ✓ to type"
+        case .transcribing: return "Typing…"
+        default: break
+        }
+        if let message { return message }
+        switch phase {
+        case .ready: return "Tap or hold"
+        case .noSession: return "Tap the mic to start"
+        case .needsFullAccess: return "Allow Full Access in Settings"
+        case .notetakerRecording: return "Notetaker is recording"
+        case .listening, .transcribing: return ""
+        }
+    }
+
     /// The line under the mic when not recording.
     public var hint: String {
         if let message { return message }

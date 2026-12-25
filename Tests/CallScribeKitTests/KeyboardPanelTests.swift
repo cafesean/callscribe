@@ -61,6 +61,22 @@ final class KeyboardPanelTests: XCTestCase {
         XCTAssertEqual(KeyboardPanel.restingPhase(state: live, fullAccess: true, now: t0.addingTimeInterval(3601)), .noSession, "past its length")
     }
 
+    func testCompactStatus() {
+        var panel = KeyboardPanel(phase: .ready)
+        XCTAssertEqual(panel.status, "Tap or hold")
+        _ = panel.micDown(at: t0); panel.started(seq: 9)
+        XCTAssertEqual(panel.status, "Release to type", "held")
+        _ = panel.micUp(at: t0.addingTimeInterval(0.1))
+        XCTAssertEqual(panel.status, "Tap ✓ to type", "tap mode")
+        panel.message = "Nothing heard"
+        XCTAssertEqual(panel.status, "Tap ✓ to type", "a message never hides the recording hint")
+        XCTAssertEqual(KeyboardPanel(phase: .noSession).status, "Tap the mic to start")
+        XCTAssertEqual(KeyboardPanel(phase: .needsFullAccess).status, "Allow Full Access in Settings")
+        var idle = KeyboardPanel(phase: .ready)
+        idle.message = "Nothing heard"
+        XCTAssertEqual(idle.status, "Nothing heard")
+    }
+
     func testResultMessages() {
         var panel = KeyboardPanel(phase: .transcribing(seq: 5))
         panel.finished(LinkResult(seq: 5, text: "", outcome: .nothingHeard, seconds: 1), state: live, fullAccess: true)

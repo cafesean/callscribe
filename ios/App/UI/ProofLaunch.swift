@@ -14,6 +14,7 @@ import Foundation
 ///   -proofImportFile <path>                           run "Use a model file…" on that file
 ///   -proofStopAfter <seconds>                         stop that recording after so long and open its note
 ///   -proofSession                                     start the listening session (saved length)
+///   -proofKeyboardOut <path>                         the keyboard writes its state and element frames there (IOS-09 proof)
 ///   -proofSessionCycle <n>                            then turn it off and on n times (-proofCycleWait s apart, 2 by default)
 enum ProofLaunch {
     #if DEBUG
@@ -42,6 +43,7 @@ enum ProofLaunch {
             ModelLibrary.shared.download(entry)
         }
         if has("-proofSeedHistory") { seedHistory() }
+        if let path = value("-proofKeyboardOut") { AppGroup.defaults.set(path, forKey: "proofKeyboardOut") }
         if let path = value("-proofImportFile") { ModelLibrary.shared.importFile(URL(fileURLWithPath: path)) }
         if has("-proofNoteFromSelftest"), let wav = Bundle.main.url(forResource: "selftest", withExtension: "wav") {
             if let samples = try? Audio16k.samples(of: wav) {

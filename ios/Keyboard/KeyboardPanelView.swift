@@ -2,123 +2,193 @@ import CallScribeKit
 import SwiftUI
 import UIKit
 
-/// The panel (approved mockup, middle phone): top bar (History, state, session time), big mic
-/// (tap or hold) with ✕ and ✓ while listening, live wave, bottom row globe / space / ⌫ / return.
+/// The compact panel (IOS-09, mockups/keyboard-compact.html): a top line (session or recording
+/// time, status) and one row: History or ✕, the 60 pt mic between two live waves, delete or ✓,
+/// return. 94 pt tall above the system's globe and mic strip.
 struct KeyboardPanelView: View {
     @ObservedObject var model: KeyboardModel
 
     var body: some View {
         VStack(spacing: 0) {
             topBar
-                .padding(.horizontal, 14)
-                .padding(.top, 10)
-            Group {
-                if model.showsHistory { historyStrip } else { micArea }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            bottomRow
-                .padding(.horizontal, 6)
-                .padding(.bottom, 6)
+                .frame(height: Metrics.topHeight)
+                .padding(.horizontal, Metrics.textInset)
+                .padding(.top, Metrics.topInset)
+            row
+                .frame(height: Metrics.rowHeight)
+                .padding(.horizontal, Metrics.sideInset)
+                .padding(.top, Metrics.rowGap)
+            Spacer(minLength: 0)
         }
+        .coordinateSpace(name: "kb.panel")
+        .onPreferenceChange(ProofFrames.self) { model.proofFrames = $0 }
+        .accessibilityIdentifier("kb.panel")
     }
 
-    // MARK: Top bar
+    enum Metrics {
+        static let height: CGFloat = 94
+        static let topInset: CGFloat = 12
+        static let topHeight: CGFloat = 16
+        static let rowGap: CGFloat = 6
+        static let rowHeight: CGFloat = 60
+        static let sideInset: CGFloat = 8
+        static let textInset: CGFloat = 14
+        static let gap: CGFloat = 8
+        static let keyHeight: CGFloat = 44
+        static let smallKey: CGFloat = 52
+        static let returnKey: CGFloat = 64
+    }
+
+    // MARK: Top line
 
     private var topBar: some View {
-        HStack {
-            Button {
-                model.showsHistory.toggle()
-            } label: {
-                Label("History", systemImage: "clock")
-                    .labelStyle(.titleAndIcon)
-            }
-            .disabled(model.panel.isRecording)
-            .accessibilityIdentifier("kb.history")
-            Spacer()
-            Text(model.panel.title)
-                .foregroundStyle(model.panel.isRecording ? Color.red : .secondary)
-                .accessibilityIdentifier("kb.title")
-            Spacer()
-            Text(model.sessionLabel)
-                .foregroundStyle(.secondary)
+        HStack(spacing: 8) {
+            if model.panel.isRecording {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text("● " + Self.elapsed(since: model.recordingSince, now: context.date))
+                        .foregroundStyle(Palette.red)
+                        .monospacedDigit()
+                }
                 .accessibilityIdentifier("kb.session")
+                .proofFrame("kb.session")
+            } else {
+                Text(model.sessionLabel)
+                    .foregroundStyle(Palette.label)
+                    .accessibilityIdentifier("kb.session")
+                    .proofFrame("kb.session")
+            }
+            Spacer(minLength: 8)
+            Text(model.panel.status)
+                .foregroundStyle(Palette.label)
+                .truncationMode(.tail)
+                .accessibilityIdentifier("kb.title")
+                .proofFrame("kb.title")
         }
-        .font(.footnote)
-        .tint(.secondary)
+        .font(.system(size: 13))
         .lineLimit(1)
     }
 
-    // MARK: Mic
-
-    private var micArea: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 28) {
-                sideButton("xmark", label: "Cancel", id: "kb.cancel") { model.cancel() }
-                    .opacity(model.panel.isRecording ? 1 : 0)
-                MicKey(model: model)
-                sideButton("checkmark", label: "Type it", id: "kb.done") { model.done() }
-                    .opacity(model.panel.isRecording ? 1 : 0)
-            }
-            WaveView(levels: model.levels, live: model.panel.isRecording)
-                .frame(height: 30)
-            Text(model.panel.isRecording ? " " : model.panel.hint)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .padding(.horizontal, 20)
-                .accessibilityIdentifier("kb.hint")
-        }
-        .padding(.top, 6)
+    static func elapsed(since start: Date?, now: Date) -> String {
+        let seconds = max(0, Int(now.timeIntervalSince(start ?? now)))
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 
-    private func sideButton(_ symbol: String, label: String, id: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 20, weight: .semibold))
-                .frame(width: 48, height: 48)
-                .background(Circle().fill(Color(.secondarySystemFill)))
+    // MARK: Row
+
+    private var row: some View {
+        let recording = model.panel.isRecording
+        return HStack(spacing: Metrics.gap) {
+            if model.showsGlobe {
+                GlobeKey(model: model)
+                    .frame(width: Metrics.smallKey, height: Metrics.keyHeight)
+                    .background(KeyFace())
+                    .proofFrame("kb.globe")
+            }
+            if recording {
+                key(id: "kb.cancel", label: "Cancel", width: Metrics.smallKey, action: model.cancel) {
+                    Image(systemName: "xmark").font(.system(size: 18, weight: .medium))
+                }
+            } else {
+                key(id: "kb.history", label: "History", width: Metrics.smallKey,
+                    selected: model.showsHistory, action: { model.showsHistory.toggle() }) {
+                    Image(systemName: "clock").font(.system(size: 18))
+                }
+            }
+            Group {
+                if model.showsHistory && !recording { historyStrip } else { micCentre }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if recording {
+                key(id: "kb.done", label: "Type it", width: Metrics.smallKey, fill: Palette.blue, action: model.done) {
+                    Image(systemName: "checkmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
+                }
+            } else {
+                RepeatKey(action: model.deleteBackward) {
+                    Image(systemName: "delete.left")
+                        .font(.system(size: 16))
+                        .frame(width: Metrics.smallKey, height: Metrics.keyHeight)
+                        .background(KeyFace())
+                }
+                .accessibilityLabel("Delete")
+                .accessibilityIdentifier("kb.delete")
+                .proofFrame("kb.delete")
+            }
+            key(id: "kb.return", label: model.returnTitle, width: Metrics.returnKey, action: model.newline) {
+                Text(model.returnTitle).font(.system(size: 16)).lineLimit(1).minimumScaleFactor(0.7)
+            }
         }
-        .foregroundStyle(.primary)
+        .foregroundStyle(Palette.keyText)
+    }
+
+    private func key<L: View>(id: String, label: String, width: CGFloat, fill: Color? = nil, selected: Bool = false,
+                              action: @escaping () -> Void, @ViewBuilder content: () -> L) -> some View {
+        Button(action: action) {
+            content()
+                .frame(width: width, height: Metrics.keyHeight)
+                .background(KeyFace(fill: fill ?? (selected ? Palette.selectedKey : nil)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
         .accessibilityLabel(label)
         .accessibilityIdentifier(id)
-        .disabled(!model.panel.isRecording)
+        .proofFrame(id)
     }
 
-    // MARK: History strip
+    private var micCentre: some View {
+        let recording = model.panel.isRecording
+        return HStack(spacing: 12) {
+            WaveView(levels: model.levels, live: recording, newestAtEnd: true)
+                .frame(height: recording ? 28 : 24)
+                .accessibilityIdentifier("kb.waveL")
+                .proofFrame("kb.waveL")
+            MicKey(model: model)
+            WaveView(levels: model.levels, live: recording, newestAtEnd: false)
+                .frame(height: recording ? 28 : 24)
+                .accessibilityIdentifier("kb.waveR")
+                .proofFrame("kb.waveR")
+        }
+    }
+
+    // MARK: History (in place of the mic and waves)
 
     private var historyStrip: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        Group {
             if model.recent.isEmpty {
                 Text(model.fullAccess ? "No dictations yet" : "Allow Full Access to see History")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.label)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
             } else {
-                ForEach(model.recent) { entry in
-                    Button { model.insert(entry) } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(Self.meta(entry))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            Text(entry.text)
-                                .font(.subheadline)
-                                .foregroundStyle(.primary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(model.recent) { entry in
+                            Button { model.insert(entry) } label: {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(Self.meta(entry))
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(Palette.label)
+                                    Text(entry.text)
+                                        .font(.system(size: 14))
+                                        .foregroundStyle(Palette.keyText)
+                                }
                                 .lineLimit(1)
+                                .frame(maxWidth: 170, alignment: .leading)
+                                .padding(.horizontal, 8)
+                                .frame(height: Metrics.keyHeight)
+                                .background(KeyFace())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Inserts this text")
+                            .proofFrame("kb.historyEntry\(model.recent.firstIndex(of: entry) ?? 0)")
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemFill)))
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Inserts this text")
+                    .padding(.vertical, 2)
                 }
-                Spacer(minLength: 0)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 10)
+        .accessibilityIdentifier("kb.historyStrip")
+        .proofFrame("kb.historyStrip")
     }
 
     static func meta(_ entry: DictationEntry) -> String {
@@ -132,40 +202,31 @@ struct KeyboardPanelView: View {
         }
         return [time, entry.appName, outcome].compactMap { $0 }.joined(separator: " · ")
     }
+}
 
-    // MARK: Bottom row
+/// The mock's colours (light), with dark-mode pairs.
+enum Palette {
+    static let blue = Color(red: 10 / 255, green: 132 / 255, blue: 1)
+    static let red = Color(red: 1, green: 59 / 255, blue: 48 / 255)
+    static let label = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.70, alpha: 1) : UIColor(white: 0x55 / 255, alpha: 1) })
+    static let keyText = Color(UIColor { $0.userInterfaceStyle == .dark ? .white : UIColor(white: 0x11 / 255, alpha: 1) })
+    static let key = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.42, alpha: 1) : .white })
+    static let selectedKey = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.30, alpha: 1) : UIColor(white: 0.80, alpha: 1) })
+    static let keyShadow = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0, alpha: 0.5) : UIColor(white: 0x88 / 255, alpha: 1) })
+    static let idleWave = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.45, alpha: 1) : UIColor(white: 0xaa / 255, alpha: 1) })
+}
 
-    private var bottomRow: some View {
-        HStack(spacing: 6) {
-            if model.showsGlobe {
-                GlobeKey(model: model)
-                    .frame(width: 46, height: 42)
-                    .background(keyBackground)
-            }
-            Button { model.space() } label: {
-                Text("space").frame(maxWidth: .infinity, minHeight: 42)
-            }
-            .background(keyBackground)
-            RepeatKey(action: model.deleteBackward) {
-                Image(systemName: "delete.left").frame(width: 52, height: 42)
-            }
-            .background(keyBackground)
-            .accessibilityLabel("Delete")
-            Button { model.newline() } label: {
-                Text(model.returnTitle).frame(width: 84, height: 42)
-            }
-            .background(keyBackground)
-        }
-        .font(.body)
-        .foregroundStyle(.primary)
-    }
-
-    private var keyBackground: some View {
-        RoundedRectangle(cornerRadius: 8).fill(Color(.tertiarySystemFill))
+/// A key: white, 8 pt corners, a 1 pt shadow below (mock .k).
+struct KeyFace: View {
+    var fill: Color?
+    var body: some View {
+        RoundedRectangle(cornerRadius: 8)
+            .fill(fill ?? Palette.key)
+            .shadow(color: Palette.keyShadow, radius: 0, x: 0, y: 1)
     }
 }
 
-/// The big mic key. Finger down starts; a short tap leaves it open, a hold types on release.
+/// The 60 pt mic key. Finger down starts; a short tap leaves it open, a hold types on release.
 struct MicKey: View {
     @ObservedObject var model: KeyboardModel
     @State private var pressing = false
@@ -181,21 +242,17 @@ struct MicKey: View {
         }()
         ZStack {
             Circle()
-                .fill(recording ? Color.red.opacity(0.25) : .clear)
-                .frame(width: 120, height: 120)
-            Circle()
-                .fill(recording || busy ? Color.red : (disabled || model.panel.phase == .noSession ? Color(.systemGray) : Color.accentColor))
-                .frame(width: 96, height: 96)
+                .fill(recording || busy ? Palette.red : (disabled || model.panel.phase == .noSession ? Color(.systemGray) : Palette.blue))
                 .scaleEffect(pressing ? 0.94 : 1)
             if busy {
-                ProgressView().tint(.white).controlSize(.large)
+                ProgressView().tint(.white)
             } else if recording {
-                RoundedRectangle(cornerRadius: 5).fill(.white).frame(width: 30, height: 30)
+                RoundedRectangle(cornerRadius: 3).fill(.white).frame(width: 16, height: 16)
             } else {
-                Image(systemName: "mic.fill").font(.system(size: 38, weight: .medium)).foregroundStyle(.white)
+                Image(systemName: "mic.fill").font(.system(size: 26, weight: .medium)).foregroundStyle(.white)
             }
         }
-        .frame(width: 120, height: 120)
+        .frame(width: 60, height: 60)
         .opacity(disabled ? 0.5 : 1)
         .overlay(
             TouchArea(
@@ -207,6 +264,7 @@ struct MicKey: View {
         .accessibilityElement()
         .accessibilityLabel(recording ? "Stop and type" : "Dictate")
         .accessibilityIdentifier("kb.mic")
+        .proofFrame("kb.mic")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { model.micDown(); model.micUp() }
     }
@@ -256,24 +314,38 @@ struct TouchArea: UIViewRepresentable {
     }
 }
 
-/// Live voice wave: one bar per level, newest on the right.
+/// One of the two waves beside the mic: 9 bars, 3 pt wide and 3 pt apart. Live: the newest level
+/// sits next to the mic. Idle: the mock's resting shape in grey.
 struct WaveView: View {
     var levels: [Float]
     var live: Bool
-    private let count = 28
+    /// true for the left wave (newest on its right, next to the mic).
+    var newestAtEnd: Bool
+    static let count = 9
+    static let resting: [CGFloat] = [4, 20, 7, 8, 6, 13, 15, 15, 18]
 
     var body: some View {
-        let shown = Array(levels.suffix(count))
-        let padded = Array(repeating: Float(0), count: max(0, count - shown.count)) + shown
-        HStack(alignment: .center, spacing: 3) {
-            ForEach(Array(padded.enumerated()), id: \.offset) { _, level in
-                Capsule()
-                    .fill(live ? Color.primary : Color.secondary.opacity(0.4))
-                    .frame(width: 3, height: 3 + CGFloat(min(1, max(0, level))) * 26)
+        GeometryReader { geo in
+            HStack(alignment: .center, spacing: 3) {
+                ForEach(Array(heights(max: geo.size.height).enumerated()), id: \.offset) { _, h in
+                    Capsule()
+                        .fill(live ? Palette.blue : Palette.idleWave)
+                        .frame(width: 3, height: h)
+                }
             }
+            .frame(width: geo.size.width, height: geo.size.height)
         }
+        .frame(width: CGFloat(Self.count) * 3 + CGFloat(Self.count - 1) * 3)
         .animation(.linear(duration: 0.05), value: levels)
         .accessibilityHidden(true)
+    }
+
+    private func heights(max top: CGFloat) -> [CGFloat] {
+        guard live else { return Self.resting }
+        let shown = Array(levels.suffix(Self.count))
+        let padded = Array(repeating: Float(0), count: Swift.max(0, Self.count - shown.count)) + shown
+        let bars = padded.map { 3 + CGFloat(Swift.min(1, Swift.max(0, $0))) * (top - 3) }
+        return newestAtEnd ? bars : bars.reversed()
     }
 }
 
@@ -334,5 +406,27 @@ struct RepeatKey<Label: View>: View {
             )
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { action() }
+    }
+}
+
+/// Debug proof (IOS-09 pixel proof): every named element's frame in the panel, written by the
+/// model to the path the app's -proofKeyboardOut flag stored (XCUITest cannot see inside a
+/// keyboard extension). Release builds record nothing.
+struct ProofFrames: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+extension View {
+    func proofFrame(_ id: String) -> some View {
+        #if DEBUG
+        return background(GeometryReader { geo in
+            Color.clear.preference(key: ProofFrames.self, value: [id: geo.frame(in: .named("kb.panel"))])
+        })
+        #else
+        return self
+        #endif
     }
 }

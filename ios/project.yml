@@ -114,7 +114,31 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/CallScribe.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/CallScribe
         BUNDLE_LOADER: $(TEST_HOST)
+  # UI proof: element frames per state and the click-through (pixel proof, IOS-09).
+  CallScribeUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: CallScribe
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.cafesean.hyprvox.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: CallScribe
 schemes:
+  CallScribeUITests:
+    build:
+      targets:
+        CallScribe: all
+        CallScribe Keyboard: all
+        CallScribeUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets: [CallScribeUITests]
   CallScribe:
     build:
       targets:

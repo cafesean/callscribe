@@ -18,7 +18,8 @@ final class KeyboardViewController: UIInputViewController {
         addChild(host)
         view.addSubview(host.view)
         host.didMove(toParent: self)
-        let height = view.heightAnchor.constraint(equalToConstant: 286)
+        // IOS-09: compact, about half the old 286 pt (the system's globe strip sits below it).
+        let height = view.heightAnchor.constraint(equalToConstant: KeyboardPanelView.Metrics.height)
         height.priority = .defaultHigh
         NSLayoutConstraint.activate([
             host.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -72,13 +73,18 @@ final class KeyboardViewController: UIInputViewController {
 /// The panel's state, shared by the SwiftUI view and the link callbacks (main thread only).
 @MainActor
 final class KeyboardModel: ObservableObject {
-    @Published private(set) var panel = KeyboardPanel()
+    @Published private(set) var panel = KeyboardPanel() { didSet { writeProof() } }
     @Published private(set) var levels: [Float] = []
     @Published private(set) var sessionLabel = "No session"
     @Published private(set) var recent: [DictationEntry] = []
-    @Published var showsHistory = false
+    @Published var showsHistory = false { didSet { writeProof() } }
     @Published var showsGlobe = true
     @Published var returnTitle = "return"
+    /// When the open dictation started (the top line's ● m:ss).
+    @Published private(set) var recordingSince: Date?
+    /// Debug proof: element frames in the panel (see ProofFrames).
+    var proofFrames: [String: CGRect] = [:] { didSet { writeProof() } }
+    private var proofPending = false
 
     private weak var controller: KeyboardViewController?
     private let link = KeyboardLinkClient()
@@ -145,6 +151,7 @@ final class KeyboardModel: ObservableObject {
                 showsHistory = false
                 let seq = try link.requestStart(mode: mode)
                 panel.started(seq: seq)
+                recordingSince = Date()
             case .stop:
                 try link.requestStop()
             case .cancel:
@@ -210,6 +217,34 @@ final class KeyboardModel: ObservableObject {
         messageTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.panel.message = nil }
         }
+    }
+
+    /// Debug only: the panel's state and element frames as JSON at the path the app stored
+    /// (-proofKeyboardOut), for the simulator pixel proof and click-through.
+    private func writeProof() {
+        #if DEBUG
+        guard !proofPending, let path = AppGroup.defaults.string(forKey: "proofKeyboardOut") else { return }
+        proofPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self else { return }
+            self.proofPending = false
+            var frames: [String: [Double]] = [:]
+            for (id, r) in self.proofFrames { frames[id] = [r.minX, r.minY, r.width, r.height].map { Double($0) } }
+            let view = self.controller?.view
+            let origin = view.map { $0.convert(CGPoint.zero, to: nil) } ?? .zero
+            let body: [String: Any] = [
+                "phase": String(describing: self.panel.phase), "recording": self.panel.isRecording,
+                "micLabel": self.panel.isRecording ? "Stop and type" : "Dictate",
+                "status": self.panel.status, "session": self.sessionLabel, "showsHistory": self.showsHistory,
+                "showsGlobe": self.showsGlobe, "recent": self.recent.count, "levels": self.levels.count,
+                "viewHeight": Double(view?.bounds.height ?? 0), "viewInWindow": [Double(origin.x), Double(origin.y)],
+                "frames": frames, "at": Date().timeIntervalSince1970,
+            ]
+            if let data = try? JSONSerialization.data(withJSONObject: body, options: [.prettyPrinted, .sortedKeys]) {
+                try? data.write(to: URL(fileURLWithPath: path))
+            }
+        }
+        #endif
     }
 
     func handleInputModeList(from view: UIView, with event: UIEvent) {

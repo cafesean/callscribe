@@ -1,7 +1,7 @@
 import CallScribeKit
 import SwiftUI
 
-/// The listening session length and the mic button mode (Settings, and Speech model as in the approved frame).
+/// The listening session length and the mic button mode (on Speech model, as in the approved frame).
 struct DictationSettingsRows: View {
     @ObservedObject private var services = AppServices.shared
     @AppStorage("sessionLength", store: AppGroup.defaults) private var lengthRaw = SessionLength.fifteenMinutes.rawValue
@@ -23,7 +23,7 @@ struct DictationSettingsRows: View {
     }
 }
 
-/// Settings: speech model, dictation options, history keep-for.
+/// Settings: speech model (with the dictation options), history keep-for, version.
 struct SettingsView: View {
     @ObservedObject private var library = ModelLibrary.shared
     @AppStorage(SharedKey.historyKeepDays, store: AppGroup.defaults) private var keepDays = HistoryKeep.defaultDays
@@ -39,8 +39,6 @@ struct SettingsView: View {
                 } footer: {
                     Text("Dictation and Notetaker use this model. It runs on this iPhone; nothing is sent anywhere.")
                 }
-
-                Section("Dictation") { DictationSettingsRows() }
 
                 Section {
                     Picker("Keep history for", selection: $keepDays) {

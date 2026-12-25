@@ -157,9 +157,10 @@ final class ParityFramesTests: XCTestCase {
         let app = launch(["-proofTab", "settings"])
         _ = app.navigationBars["Settings"].waitForExistence(timeout: 10)
         capture(app, "settings")
-        for (picker, choice) in [("Listening session", "1 hour"), ("How the mic button works", "Hold to talk"), ("Keep history for", "30 days")] {
+        /// Picks choice in a menu picker, logs it, then picks restore again.
+        func pick(_ picker: String, _ choice: String, restore: String) {
             let b = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", picker)).firstMatch
-            guard b.exists else { log("Settings: picker \(picker)", false, "not found"); continue }
+            guard b.exists else { log("Settings: picker \(picker)", false, "not found"); return }
             b.tap(); sleep(1)
             let options = app.buttons.allElementsBoundByIndex.map(\.label)
             let opt = app.buttons[choice].firstMatch
@@ -167,19 +168,23 @@ final class ParityFramesTests: XCTestCase {
             sleep(1)
             let after = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", picker)).firstMatch.label
             log("Settings: picker \(picker)", after.contains(choice), "now: \(after) | menu: \(options.suffix(6).joined(separator: ","))")
-        }
-        // restore defaults the run started with
-        for (picker, choice) in [("Listening session", "15 min"), ("How the mic button works", "Tap"), ("Keep history for", "90 days")] {
-            let b = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", picker)).firstMatch
-            guard b.exists else { continue }
             b.tap(); sleep(1)
-            let opt = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", choice)).firstMatch
-            if opt.exists { opt.tap() } else { app.tap() }
+            let back = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", restore)).firstMatch
+            if back.exists { back.tap() } else { app.tap() }
             sleep(1)
         }
+        // Settings main: the dictation options live on Speech model only (lead ruling, pass 1)
+        log("Settings: no dictation options on the main page (as mocked)",
+            !app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Listening session'")).firstMatch.exists)
+        pick("Keep history for", "30 days", restore: "90 days")
         let model = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Speech model'")).firstMatch
         model.tap(); sleep(1)
         log("Settings: Speech model opens the picker", app.navigationBars["Speech model"].waitForExistence(timeout: 3))
+        pick("Listening session", "1 hour", restore: "15 min")
+        pick("How the mic button works", "Hold to talk", restore: "Tap")
+        let file = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Use a model file'")).firstMatch
+        if !file.isHittable { app.swipeUp(); sleep(1) }
+        log("Speech model: Use a model file… is the bottom row", file.exists && file.frame.minY > app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'How the mic button works'")).firstMatch.frame.maxY, "")
     }
 
     func test05_modelInUse() {

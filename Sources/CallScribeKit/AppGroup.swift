@@ -3,7 +3,7 @@ import Foundation
 /// The App Group the iPhone app and its keyboard share (files and defaults). On the Mac, or when
 /// the group is not available (tests, unsigned builds), it falls back to Application Support.
 public enum AppGroup {
-    public static let identifier = "group.io.github.cafesean.callscribe"
+    public static let identifier = "group.com.callscribe.app"
 
     /// The shared container root.
     public static var containerURL: URL {

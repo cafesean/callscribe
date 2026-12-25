@@ -4,7 +4,7 @@
 <dict>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.io.github.cafesean.callscribe</string>
+		<string>group.com.callscribe.app</string>
 	</array>
 </dict>
 </plist>

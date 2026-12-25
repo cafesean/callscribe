@@ -169,7 +169,7 @@ extension ModelStore: URLSessionDownloadDelegate {
     public func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         // The file at location is removed when this returns: move it now, check it after.
         guard let download = finish(downloadTask) else { return }
-        if let http = downloadTask.response as? HTTPURLResponse, http.statusCode != 200 {
+        if let http = downloadTask.response as? HTTPURLResponse, !(200 ... 299).contains(http.statusCode) {
             download.continuation.resume(throwing: KitError("Download of \(download.entry.name) failed: HTTP \(http.statusCode)"))
             return
         }

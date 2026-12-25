@@ -98,6 +98,27 @@ final class ModelStoreTests: XCTestCase {
         XCTAssertFalse(store.isInstalled("tiny"))
     }
 
+    /// Real download of the small model from Hugging Face: stop part way, resume, check sha256.
+    /// Opt in with CALLSCRIBE_NETWORK_TESTS=1 (77 MB).
+    func testResumableDownloadFromHuggingFace() async throws {
+        guard ProcessInfo.processInfo.environment["CALLSCRIBE_NETWORK_TESTS"] == "1" else { throw XCTSkip("network test off") }
+        let store = ModelStore(directory: dir.appendingPathComponent("Models"), defaults: defaults)
+        let id = "moonshine-base"
+        let progress = ProgressBox()
+        let first = Task { try await store.download(id) { progress.add($0) } }
+        while (progress.last ?? 0) < 0.3 { try await Task.sleep(nanoseconds: 50_000_000) }
+        store.cancel(id)
+        _ = try? await first.value
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertTrue(store.hasPartialDownload(id), "a stopped download keeps resume data")
+        let resumed = ProgressBox()
+        let url = try await store.download(id) { resumed.add($0) }
+        XCTAssertGreaterThan(resumed.first ?? 0, 0.25, "resumed, not restarted")
+        XCTAssertEqual(try ModelStore.sha256(of: url), store.catalog.entry(id)!.sha256)
+        XCTAssertFalse(store.hasPartialDownload(id))
+        try store.delete(id)
+    }
+
     func testUnknownActiveFallsBack() {
         let store = ModelStore(directory: dir, defaults: defaults)
         defaults.set("gone", forKey: SharedKey.activeModelID)
@@ -110,4 +131,5 @@ final class ProgressBox: @unchecked Sendable {
     private var values: [Double] = []
     func add(_ v: Double) { lock.lock(); values.append(v); lock.unlock() }
     var last: Double? { lock.lock(); defer { lock.unlock() }; return values.last }
+    var first: Double? { lock.lock(); defer { lock.unlock() }; return values.first }
 }

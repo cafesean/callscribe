@@ -7,7 +7,13 @@ import XCTest
 /// CALLSCRIBE_MODEL=<gguf> or the default Parakeet in the usual places; skipped when none is found.
 /// CALLSCRIBE_MODELS_DIR=<dir> also loads and runs every catalog model found in that folder.
 final class EngineTests: XCTestCase {
-    var wav: URL { Bundle.module.url(forResource: "selftest", withExtension: "wav", subdirectory: "Resources")! }
+    var wav: URL {
+        #if SWIFT_PACKAGE
+        Bundle.module.url(forResource: "selftest", withExtension: "wav", subdirectory: "Resources")!
+        #else
+        Bundle(for: Self.self).url(forResource: "selftest", withExtension: "wav")!
+        #endif
+    }
 
     static func defaultModel() -> URL? {
         let env = ProcessInfo.processInfo.environment

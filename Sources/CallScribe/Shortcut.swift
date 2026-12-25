@@ -11,6 +11,8 @@ struct KeyEvent: Equatable {
     var isRepeat = false
     /// Posted by CallScribe itself (eventSourceUserData == SyntheticEvent.marker).
     var isSynthetic = false
+    /// eventSourceUnixProcessID: 0 for the keyboard, the poster's pid for events another app posted.
+    var sourcePID: Int64 = 0
 }
 
 /// Side-specific chord tracking (spec Part 3 "Shortcut"), pure so tests feed it synthetic events.
@@ -72,6 +74,20 @@ struct ChordTracker {
     static func apply(_ event: KeyEvent, to pressed: inout Set<Int64>) {
         switch event.kind {
         case .flagsChanged:
+            if event.sourcePID != 0 {
+                // Posted by another app (Handy posts a Left Command change right after its own
+                // chord): its flags are that app's idea of the modifiers, not the keyboard's, so
+                // only this event's own key is taken from it. Rebuilding from it once released a
+                // held chord after 0.2 s and the dictation stopped with nothing heard.
+                if let down = isDown(event.keyCode, flags: event.flags) {
+                    if down { pressed.insert(event.keyCode) } else { pressed.remove(event.keyCode) }
+                } else if pressed.contains(event.keyCode) {
+                    pressed.remove(event.keyCode)
+                } else {
+                    pressed.insert(event.keyCode)
+                }
+                return
+            }
             // Rebuild every known modifier from the flags, so a missed event heals at the next one.
             var sawEventKey = false
             for key in modifiers.keys {
@@ -274,6 +290,10 @@ final class ShortcutWatcher: ShortcutWatching {
     fileprivate func received(_ event: KeyEvent) -> Bool {
         if isSuspended { return false }
         let (outputs, swallow) = tracker.process(event, swallowKeys: swallowing)
+        if !outputs.isEmpty {
+            // Which event moved the chord (modifier key codes and flag bits only, never text).
+            DictationLog.logger.info("chord event \(String(describing: event.kind), privacy: .public) key \(event.keyCode, privacy: .public) flags 0x\(String(event.flags, radix: 16), privacy: .public) pid \(event.sourcePID, privacy: .public) -> \(String(describing: outputs), privacy: .public)")
+        }
         for output in outputs {
             let action: (() -> Void)?
             switch output {
@@ -318,7 +338,8 @@ private func shortcutTapCallback(
             keyCode: event.getIntegerValueField(.keyboardEventKeycode),
             flags: event.flags.rawValue,
             isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
-            isSynthetic: event.getIntegerValueField(.eventSourceUserData) == SyntheticEvent.marker
+            isSynthetic: event.getIntegerValueField(.eventSourceUserData) == SyntheticEvent.marker,
+            sourcePID: event.getIntegerValueField(.eventSourceUnixProcessID)
         )
         let swallow = MainActor.assumeIsolated { box.watcher?.received(key) ?? false }
         if swallow { return nil }

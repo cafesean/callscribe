@@ -324,6 +324,26 @@ final class ChordTrackerTests: XCTestCase {
         XCTAssertEqual(out, [.start])
     }
 
+    func testAnotherAppsModifierEventDoesNotReleaseTheChord() {
+        // Seen on x 2026-12-25 13:04 and 13:06: Handy (same default chord) posted a Left Command
+        // flagsChanged 0.17 s after the chord started; rebuilt from its flags, the chord read as
+        // released and the dictation stopped with 0 samples.
+        var t = ChordTracker()
+        var out = run([
+            KeyEvent(kind: .flagsChanged, keyCode: 60, flags: shift | rShift),
+            KeyEvent(kind: .flagsChanged, keyCode: 54, flags: shift | rShift | command | rCmd),
+            KeyEvent(kind: .flagsChanged, keyCode: 55, flags: 0x2010_0108, sourcePID: 1530),
+            KeyEvent(kind: .flagsChanged, keyCode: 55, flags: 0x2000_0100, sourcePID: 1530),
+        ], &t)
+        XCTAssertEqual(out, [.start])
+        XCTAssertTrue(t.active)
+        out = run([
+            KeyEvent(kind: .flagsChanged, keyCode: 54, flags: shift | rShift),
+            KeyEvent(kind: .flagsChanged, keyCode: 60, flags: 0),
+        ], &t)
+        XCTAssertEqual(out, [.stop])
+    }
+
     func testMissedReleaseHealsFromFlags() {
         var t = ChordTracker()
         _ = run([

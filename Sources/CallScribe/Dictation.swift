@@ -330,6 +330,20 @@ final class DictationController: ObservableObject {
     @Published private(set) var isOn = false
     /// A shortcut-watcher problem shown in the menu (could not create or restart the tap).
     @Published private(set) var note: String?
+    /// Another dictation app that is running and may answer the same shortcut (shown in the menu
+    /// and Settings; Handy uses Right Shift + Right Command by default too).
+    @Published private(set) var otherDictationApp: String?
+
+    private func refreshOtherDictationApp() {
+        let running = NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "com.pais.handy" }
+        let text: String? = running
+            ? "Handy is running. If it uses the same shortcut, both apps listen at once: quit Handy or give one of them another shortcut."
+            : nil
+        if text != otherDictationApp {
+            otherDictationApp = text
+            if running { DictationLog.logger.info("Handy is running") }
+        }
+    }
     /// The combo that starts dictation (DICT-11), saved in Prefs.
     @Published private(set) var shortcut: DictationShortcut
     /// Hold or toggle (DICT-12), saved in Prefs.
@@ -566,6 +580,7 @@ final class DictationController: ObservableObject {
     /// Every 2 s while on, when the app becomes active and after wake.
     func recheck() {
         guard isOn else { return }
+        refreshOtherDictationApp()
         let caps = permissions.refresh()
         if !caps.listen {
             if let watcher {

@@ -48,6 +48,11 @@ struct DictationSettingsTab: View {
                             detail: recorder.isRecording ? "Press the keys now… Esc cancels." : "Click, then press the keys you want. Esc cancels."
                         )
                     }
+                    if let other = dictation.otherDictationApp {
+                        Label(other, systemImage: "exclamationmark.triangle")
+                            .font(.caption).foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if let hint = recorder.hint {
                         Label(hint, systemImage: "exclamationmark.triangle")
                             .font(.caption).foregroundStyle(.orange)

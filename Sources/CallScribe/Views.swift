@@ -54,6 +54,7 @@ struct DictationMenuSection: View {
                 Button(capability.fixTitle) { dictation.permissions.openSettings(for: capability) }
             }
             if let note = dictation.note { Text("⚠︎ \(note)") }
+            if let other = dictation.otherDictationApp { Text("⚠︎ \(other)") }
             if let message = dictation.message { Text(message) }
             Button("Copy Last Dictation") { dictation.copyLast() }
                 .disabled(dictation.lastText == nil)

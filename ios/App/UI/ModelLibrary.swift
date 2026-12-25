@@ -103,7 +103,7 @@ final class ModelLibrary: ObservableObject {
                 try await TranscribeEngine.shared.load(modelAt: target)
             } catch {
                 try? FileManager.default.removeItem(at: target)
-                message = "CallScribe cannot use \(picked.lastPathComponent): the speech engine could not load it. Pick a Parakeet, Whisper, Moonshine or Voxtral GGUF file."
+                message = "HyprVox cannot use \(picked.lastPathComponent): the speech engine could not load it. Pick a Parakeet, Whisper, Moonshine or Voxtral GGUF file."
                 reloadCustom()
                 return
             }

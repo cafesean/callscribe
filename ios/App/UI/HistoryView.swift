@@ -56,7 +56,7 @@ struct HistoryView: View {
             .overlay {
                 if model.entries.isEmpty {
                     ContentUnavailableView("No dictations yet", systemImage: "clock",
-                                           description: Text("Everything you dictate with the CallScribe keyboard is kept here, on this iPhone only."))
+                                           description: Text("Everything you dictate with the HyprVox keyboard is kept here, on this iPhone only."))
                 } else if rows.isEmpty {
                     ContentUnavailableView.search(text: query)
                 }

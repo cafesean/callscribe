@@ -152,9 +152,9 @@ public struct KeyboardPanel: Equatable, Sendable {
         if let message { return message }
         switch phase {
         case .ready: return "Tap to talk, tap again to type. Or hold."
-        case .noSession: return "Opens CallScribe once to start a listening session"
-        case .needsFullAccess: return "Settings > General > Keyboard > Keyboards > CallScribe > Allow Full Access"
-        case .notetakerRecording: return "Stop the note in CallScribe to dictate"
+        case .noSession: return "Opens HyprVox once to start a listening session"
+        case .needsFullAccess: return "Settings > General > Keyboard > Keyboards > HyprVox > Allow Full Access"
+        case .notetakerRecording: return "Stop the note in HyprVox to dictate"
         case .listening: return "Listening"
         case .transcribing: return "Typing…"
         }

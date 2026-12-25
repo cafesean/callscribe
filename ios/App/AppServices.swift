@@ -95,7 +95,7 @@ final class AppServices: ObservableObject {
         defaults.set(length.rawValue, forKey: Self.sessionLengthKey)
         sessionLength = length
         guard await ListeningSession.requestMicrophone() else {
-            sessionError = "Microphone access is off. Turn it on in Settings > CallScribe > Microphone."
+            sessionError = "Microphone access is off. Turn it on in Settings > HyprVox > Microphone."
             return false
         }
         do {
@@ -187,7 +187,7 @@ struct GoBackCard: View {
 
     private var detail: String {
         let span = length == .always ? "until you stop it" : "for \(length.title)"
-        return "Listening session on \(span). Tap the back link at the top left, then tap the mic on the CallScribe keyboard."
+        return "Listening session on \(span). Tap the back link at the top left, then tap the mic on the HyprVox keyboard."
     }
 }
 

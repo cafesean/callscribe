@@ -43,7 +43,7 @@ final class NoteRecorder: ObservableObject {
     func start() async {
         guard recording == nil else { return }
         guard await AVAudioApplication.requestRecordPermission() else {
-            message = "Microphone access is off. Turn it on in Settings > CallScribe > Microphone."
+            message = "Microphone access is off. Turn it on in Settings > HyprVox > Microphone."
             return
         }
         let now = Date()

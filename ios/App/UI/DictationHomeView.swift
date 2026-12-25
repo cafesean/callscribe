@@ -36,11 +36,11 @@ struct DictationHomeView: View {
 
                 Section {
                     SetupStep(number: 1, title: "Add the keyboard",
-                              detail: "Settings > General > Keyboard > Keyboards > Add New Keyboard > CallScribe.")
+                              detail: "Settings > General > Keyboard > Keyboards > Add New Keyboard > HyprVox.")
                     SetupStep(number: 2, title: "Allow Full Access",
-                              detail: "Tap CallScribe in that list and turn on Allow Full Access. The keyboard needs it to reach this app; your words stay on this iPhone.")
+                              detail: "Tap HyprVox in that list and turn on Allow Full Access. The keyboard needs it to reach this app; your words stay on this iPhone.")
                     SetupStep(number: 3, title: "Dictate",
-                              detail: "In any app, hold the globe key, pick CallScribe and tap the mic.")
+                              detail: "In any app, hold the globe key, pick HyprVox and tap the mic.")
                     Button {
                         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                     } label: {
@@ -50,7 +50,7 @@ struct DictationHomeView: View {
                     Text("Keyboard setup")
                 }
             }
-            .navigationTitle("CallScribe")
+            .navigationTitle("HyprVox")
             .recordingBanner()
         }
     }

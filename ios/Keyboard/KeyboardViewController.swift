@@ -138,7 +138,7 @@ final class KeyboardModel: ObservableObject {
             switch action {
             case .openAppToStartSession:
                 if controller?.openApp(KeyboardLinkClient.startSessionURL) != true {
-                    show("Open CallScribe and turn on the listening session")
+                    show("Open HyprVox and turn on the listening session")
                 }
             case .start(let mode):
                 levels = []

@@ -22,7 +22,7 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.cafesean.callscribe</string>
+			<string>com.cafesean.hyprvox</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>callscribe</string>

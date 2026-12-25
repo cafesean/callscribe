@@ -37,7 +37,7 @@ targets:
       path: App/CallScribe.entitlements
       properties:
         com.apple.security.application-groups:
-          - group.com.cafesean.callscribe
+          - group.com.cafesean.hyprvox
     info:
       path: App/Info.plist
       properties:
@@ -52,11 +52,11 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSMicrophoneUsageDescription: HyprVox listens only while a dictation is open and turns your speech into text on this iPhone. Nothing is sent anywhere.
         CFBundleURLTypes:
-          - CFBundleURLName: com.cafesean.callscribe
+          - CFBundleURLName: com.cafesean.hyprvox
             CFBundleURLSchemes: [callscribe]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.cafesean.callscribe
+        PRODUCT_BUNDLE_IDENTIFIER: com.cafesean.hyprvox
         PRODUCT_NAME: CallScribe
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   CallScribe Keyboard:
@@ -71,7 +71,7 @@ targets:
       path: Keyboard/Keyboard.entitlements
       properties:
         com.apple.security.application-groups:
-          - group.com.cafesean.callscribe
+          - group.com.cafesean.hyprvox
     info:
       path: Keyboard/Info.plist
       properties:
@@ -89,7 +89,7 @@ targets:
             RequestsOpenAccess: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.cafesean.callscribe.keyboard
+        PRODUCT_BUNDLE_IDENTIFIER: com.cafesean.hyprvox.keyboard
         PRODUCT_NAME: CallScribe Keyboard
   # The Kit tests on the iPhone simulator (the same files swift test runs on the Mac).
   CallScribeKitTests:
@@ -108,7 +108,7 @@ targets:
         product: CallScribeEngine
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.cafesean.callscribe.tests
+        PRODUCT_BUNDLE_IDENTIFIER: com.cafesean.hyprvox.tests
         GENERATE_INFOPLIST_FILE: YES
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/CallScribe.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/CallScribe
         BUNDLE_LOADER: $(TEST_HOST)

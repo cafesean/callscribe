@@ -37,7 +37,7 @@ final class KeyboardLinkTests: XCTestCase {
 
     func testSignalNamesAreUnique() {
         XCTAssertEqual(Set(LinkSignal.allCases.map(\.name)).count, LinkSignal.allCases.count)
-        XCTAssertTrue(LinkSignal.start.name.hasPrefix("com.cafesean.callscribe.link."))
+        XCTAssertTrue(LinkSignal.start.name.hasPrefix("com.cafesean.hyprvox.link."))
     }
 
     func testSessionLiveness() {

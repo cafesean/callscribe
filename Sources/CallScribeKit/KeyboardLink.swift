@@ -18,7 +18,7 @@ public enum LinkSignal: String, CaseIterable, Sendable {
     case start, stop, cancel, ack // posted by the keyboard
     case levels, result, state, history // posted by the app
 
-    public var name: String { "com.cafesean.callscribe.link.\(rawValue)" }
+    public var name: String { "com.cafesean.hyprvox.link.\(rawValue)" }
 }
 
 public enum DictationMode: String, Codable, Sendable {

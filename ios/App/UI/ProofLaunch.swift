@@ -12,6 +12,7 @@ import Foundation
 ///   -proofOpenNote                                    open the newest note
 ///   -proofRecord                                      start a Notetaker recording
 ///   -proofImportFile <path>                           run "Use a model file…" on that file
+///   -proofStopAfter <seconds>                         stop that recording after so long and open its note
 ///   -proofSession                                     start the listening session (saved length)
 enum ProofLaunch {
     #if DEBUG
@@ -49,6 +50,10 @@ enum ProofLaunch {
         if has("-proofOpenNote"), let newest = NoteRecorder.shared.notes.first { openNote(newest.id) }
         if has("-proofSession") { AppServices.shared.startSession(length: .saved) }
         if has("-proofRecord") { await NoteRecorder.shared.start() }
+        if let seconds = value("-proofStopAfter").flatMap(Double.init) {
+            try? await Task.sleep(for: .seconds(seconds))
+            if let id = NoteRecorder.shared.stop() { openNote(id) }
+        }
     }
 
     @MainActor

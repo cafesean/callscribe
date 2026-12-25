@@ -69,32 +69,6 @@ enum DelayChoices {
     }
 }
 
-/// Settings > Model (DICT-15): the built-in Parakeet (empty pref) or a chosen model file. An
-/// older https URL value still works and shows as the chosen file.
-enum ModelChoice: Equatable {
-    case builtIn
-    case custom(String)
-
-    init(pref: String) {
-        let value = pref.trimmingCharacters(in: .whitespacesAndNewlines)
-        self = value.isEmpty ? .builtIn : .custom(value)
-    }
-
-    /// The menu title of the chosen file: its file name.
-    var title: String {
-        switch self {
-        case .builtIn: return "Parakeet English (built in)"
-        case .custom(let value):
-            if let url = URL(string: value), let scheme = url.scheme, scheme.hasPrefix("http") {
-                let name = url.lastPathComponent
-                return name.isEmpty || name == "/" ? value : name
-            }
-            let name = ((value as NSString).expandingTildeInPath as NSString).lastPathComponent
-            return name.isEmpty ? value : name
-        }
-    }
-}
-
 /// The bubble's live wave (DICT-13): the last N levels, oldest first, each shaped to 0...1.
 struct WaveBuffer: Equatable {
     let capacity: Int

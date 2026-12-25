@@ -129,7 +129,7 @@ struct SettingsView: View {
                 .frame(width: Self.width, height: NotesSwitch.isOn(folder: notesFolder) ? 440 : 280)
                 .tabItem { Label("Notes", systemImage: "note.text") }
             ModelSettingsTab()
-                .frame(width: Self.width, height: 190)
+                .frame(width: Self.width, height: 420)
                 .tabItem { Label("Model", systemImage: "waveform") }
         }
         .onAppear { NSApp.activate(ignoringOtherApps: true) }

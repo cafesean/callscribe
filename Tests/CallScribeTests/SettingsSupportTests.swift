@@ -64,13 +64,6 @@ final class SettingsChoiceTests: XCTestCase {
         XCTAssertEqual(DelayChoices.label(1), "1 second")
         XCTAssertEqual(DelayChoices.label(20), "20 seconds")
     }
-
-    func testModelChoice() {
-        XCTAssertEqual(ModelChoice(pref: ""), .builtIn)
-        XCTAssertEqual(ModelChoice(pref: " ").title, "Parakeet English (built in)")
-        XCTAssertEqual(ModelChoice(pref: "/m/ggml-large.gguf").title, "ggml-large.gguf")
-        XCTAssertEqual(ModelChoice(pref: "https://h.example/models/p.gguf").title, "p.gguf")
-    }
 }
 
 final class BubbleTests: XCTestCase {

@@ -18,7 +18,7 @@ let package = Package(
         .binaryTarget(name: "CTranscribe", path: "Vendor/TranscribeCpp.xcframework"),
         .executableTarget(
             name: "CallScribe",
-            dependencies: ["CTranscribe"],
+            dependencies: ["CallScribeKit", "CTranscribe"],
             path: "Sources/CallScribe"
         ),
         .target(name: "CallScribeKit", path: "Sources/CallScribeKit"),

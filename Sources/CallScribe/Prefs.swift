@@ -56,6 +56,7 @@ enum Prefs {
             Key.startAfterSeconds: 3.0,
             Key.stopAfterSeconds: 20.0,
             DictationKey.enabled: false, // dictation stays off until turned on in Settings
+            DictationKey.historyDays: HistoryKeep.defaultDays,
         ])
     }
 
@@ -99,6 +100,12 @@ enum Prefs {
 
     static func setDictationMode(_ mode: DictationMode, in defaults: UserDefaults = .standard) {
         defaults.set(mode.rawValue, forKey: DictationKey.mode)
+    }
+
+    /// Days the dictation history keeps (DICT-16); 0 = forever.
+    static func dictationHistoryDays(in defaults: UserDefaults = .standard) -> Int {
+        guard defaults.object(forKey: DictationKey.historyDays) != nil else { return HistoryKeep.defaultDays }
+        return max(0, defaults.integer(forKey: DictationKey.historyDays))
     }
 
     static var notesFolder: URL? {

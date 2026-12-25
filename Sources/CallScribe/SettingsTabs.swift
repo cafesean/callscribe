@@ -26,6 +26,7 @@ private struct RowLabel: View {
 struct DictationSettingsTab: View {
     @ObservedObject private var dictation = DictationController.shared
     @StateObject private var recorder = ShortcutRecorder()
+    @AppStorage(DictationKey.historyDays) private var historyDays = HistoryKeep.defaultDays
 
     var body: some View {
         Form {
@@ -69,6 +70,21 @@ struct DictationSettingsTab: View {
                 Section("Permissions") {
                     ForEach(DictationCapability.allCases, id: \.self) { capability in
                         permissionRow(capability)
+                    }
+                }
+                Section("History") {
+                    Picker(selection: $historyDays) {
+                        ForEach(HistoryKeep.choices, id: \.days) { choice in
+                            Text(choice.title).tag(choice.days)
+                        }
+                    } label: {
+                        RowLabel(title: "Keep history for", detail: "Kept on this Mac only.")
+                    }
+                    .pickerStyle(.menu)
+                    LabeledContent {
+                        Button("Show History…") { HistoryWindow.shared.show() }
+                    } label: {
+                        RowLabel(title: "History", detail: "Every dictation, also when it could not be typed.")
                     }
                 }
             }
@@ -395,58 +411,114 @@ private struct FrontmatterSheet: View {
 
 // MARK: Model
 
+/// Settings > Model (DICT-17): the catalog shared with the iPhone, then "Use a model file…".
 struct ModelSettingsTab: View {
     @AppStorage(Prefs.Key.model) private var model = Prefs.defaultModel
-    /// Redraws the menu when the file picker is canceled, so it shows the saved choice again.
-    @State private var refresh = 0
-
-    private enum Item: Hashable { case builtIn, current, choose }
+    @ObservedObject private var library = ModelLibrary.shared
 
     var body: some View {
-        let choice = ModelChoice(pref: model)
+        let pick = ModelPick(pref: model)
         Form {
             Section {
-                Picker(selection: Binding<Item>(
-                    get: { choice == .builtIn ? .builtIn : .current },
-                    set: { select($0) }
-                )) {
-                    Text(ModelChoice.builtIn.title).tag(Item.builtIn)
-                    if case .custom = choice {
-                        Text(choice.title).tag(Item.current)
-                    }
-                    Divider()
-                    Text("Choose a model file…").tag(Item.choose)
-                } label: {
-                    RowLabel(title: "Speech model", detail: "Runs on this Mac; nothing is sent anywhere.")
+                ForEach(library.rows(pick: pick)) { row in
+                    ModelRowView(row: row, library: library)
                 }
-                .pickerStyle(.menu)
-                .id(refresh)
-                if case .custom(let value) = choice {
-                    Text(value)
-                        .font(.caption).foregroundStyle(.secondary)
-                        .lineLimit(2).truncationMode(.middle)
-                        .textSelection(.enabled)
-                }
+                fileRow(pick)
+            } footer: {
+                Text("Runs on this Mac; nothing is sent anywhere. Sizes are shown before you download. Right-click a downloaded model to delete it.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .formStyle(.grouped)
+        .onAppear { library.refresh() }
     }
 
-    private func select(_ item: Item) {
-        switch item {
-        case .builtIn: model = ""
-        case .current: break
-        case .choose:
-            let panel = NSOpenPanel()
-            panel.title = "Choose a speech model file"
-            panel.prompt = "Choose"
-            panel.allowedContentTypes = [UTType(filenameExtension: "gguf") ?? .data]
-            panel.allowsMultipleSelection = false
-            panel.canChooseDirectories = false
-            if panel.runModal() == .OK, let url = panel.url {
-                model = url.path
+    @ViewBuilder private func fileRow(_ pick: ModelPick) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                if case .custom(let path) = pick {
+                    RowLabel(title: (path as NSString).lastPathComponent, detail: path)
+                        .textSelection(.enabled)
+                } else {
+                    RowLabel(title: "Use a model file…", detail: "Any GGUF speech model file from Finder.")
+                }
+                Spacer()
+                if library.checkingFile {
+                    ProgressView().controlSize(.small)
+                    Text("Checking…").foregroundStyle(.secondary)
+                } else {
+                    if case .custom = pick { InUseLabel() }
+                    Button("Choose…") { choose() }
+                }
             }
-            refresh += 1
+            if let error = library.fileError {
+                Text(error).font(.caption).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose a speech model file"
+        panel.prompt = "Use"
+        panel.allowedContentTypes = [UTType(filenameExtension: "gguf") ?? .data]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK, let url = panel.url {
+            library.useFile(url)
+        }
+    }
+}
+
+private struct InUseLabel: View {
+    var body: some View {
+        Label("In use", systemImage: "checkmark").foregroundStyle(.green)
+    }
+}
+
+private struct ModelRowView: View {
+    let row: ModelRow
+    let library: ModelLibrary
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                RowLabel(title: row.name, detail: row.detail)
+                Spacer()
+                trailing
+            }
+            if let note = row.note {
+                Text(note).font(.caption).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .contextMenu {
+            if row.deletable {
+                Button("Delete \(row.name)", role: .destructive) { library.delete(row.id) }
+            }
+        }
+    }
+
+    @ViewBuilder private var trailing: some View {
+        switch row.state {
+        case .inUse:
+            InUseLabel()
+        case .downloaded:
+            Button("Use") { library.use(row.id) }
+        case .notDownloaded:
+            Button("Download") { library.download(row.id) }
+        case .downloading(let progress):
+            ProgressView(value: progress).frame(width: 60)
+            Button("Downloading \(Int(progress * 100))%") { library.stop(row.id) }
+                .help("Click to stop; Download again resumes it.")
+        case .checking:
+            ProgressView().controlSize(.small)
+            Text("Checking…").foregroundStyle(.secondary)
+        case .mismatch:
+            Text("File damaged").foregroundStyle(.orange)
+            Button("Delete") { library.delete(row.id) }
         }
     }
 }

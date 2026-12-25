@@ -1,4 +1,5 @@
 import AVFoundation
+import CallScribeKit
 import Foundation
 
 struct TranscriptLine {
@@ -8,47 +9,29 @@ struct TranscriptLine {
     var text: String
 }
 
-/// Where the speech model comes from. The default is NVIDIA Parakeet Unified English 0.6B as GGUF
-/// (Q8_0), the model Handy uses; Handy's copy is reused when it is installed.
+/// Where the speech model comes from (DICT-17): the pick in Settings > Model. A catalog model is
+/// used from the Models folder (or Handy's copy) once its sha256 matches, and downloaded from its
+/// pinned URL (sha256 checked) when missing; a picked file is used as it is.
 enum SpeechModel {
-    static let defaultFile = "parakeet-unified-en-0.6b-Q8_0.gguf"
-    static let defaultURL = URL(string:
-        "https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/resolve/main/\(defaultFile)")!
-
-    /// Folders checked for the default model before downloading it.
-    static var searchFolders: [URL] {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return [Paths.models, support.appendingPathComponent("com.pais.handy/models", isDirectory: true)]
-    }
-
-    /// A local GGUF path: the setting when it names a file, else the default model, downloaded once.
     static func resolve(log: @Sendable (String) -> Void) async throws -> URL {
-        let setting = (Prefs.model as NSString).expandingTildeInPath
-        if !setting.isEmpty {
-            if FileManager.default.fileExists(atPath: setting) { return URL(fileURLWithPath: setting) }
-            if let remote = URL(string: setting), remote.scheme == "https" {
-                return try await download(remote, log: log)
-            }
-            log("model \(setting) not found; using \(defaultFile)")
+        var entry = ModelFiles.catalog.defaultEntry
+        switch ModelPick(pref: Prefs.model) {
+        case .custom(let path):
+            if FileManager.default.fileExists(atPath: path) { return URL(fileURLWithPath: path) }
+            log("model \(path) not found; using \(entry.name)")
+        case .catalog(let id):
+            entry = ModelFiles.catalog.entry(id) ?? entry
         }
-        for folder in searchFolders {
-            let candidate = folder.appendingPathComponent(defaultFile)
-            if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+        switch await ModelFiles.checkedState(of: entry) {
+        case .verified(let url): return url
+        case .mismatch:
+            throw CallScribeError("\(entry.name) in the Models folder does not match its published file. Delete it in Settings > Model and download it again.")
+        case .missing, .unchecked: break
         }
-        return try await download(defaultURL, log: log)
-    }
-
-    private static func download(_ remote: URL, log: @Sendable (String) -> Void) async throws -> URL {
-        let target = Paths.models.appendingPathComponent(remote.lastPathComponent)
-        if FileManager.default.fileExists(atPath: target.path) { return target }
-        try FileManager.default.createDirectory(at: Paths.models, withIntermediateDirectories: true)
-        log("downloading \(remote.lastPathComponent) (first run only)")
-        let (temp, response) = try await URLSession.shared.download(from: remote)
-        if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-            throw CallScribeError("Model download failed: HTTP \(http.statusCode)")
-        }
-        try FileManager.default.moveItem(at: temp, to: target)
-        return target
+        log("downloading \(entry.name), \(entry.sizeText) (once)")
+        let url = try await ModelFiles.store.download(entry.id)
+        ModelFiles.markVerified(url)
+        return url
     }
 }
 

@@ -68,6 +68,8 @@ enum DictationKey {
     static let trailingSpace = "dictationTrailingSpace"
     static let inputUID = "dictationInputUID"
     static let sounds = "dictationSounds"
+    /// Keep history for this many days; 0 = forever (DICT-16).
+    static let historyDays = "dictationHistoryDays"
 }
 
 /// Event source user data that marks events CallScribe posts itself, so the shortcut watcher

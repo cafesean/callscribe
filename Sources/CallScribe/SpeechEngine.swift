@@ -172,6 +172,12 @@ actor SpeechEngine: SpeechTranscribing {
         startLoad(freeing: current, path: wanted.path)
     }
 
+    /// Loads a model file once and frees it (Settings > Model, "Use a model file…"), on the compute
+    /// queue so it never overlaps a run. Throws when transcribe.cpp cannot load it.
+    func checkModel(at path: String) async throws {
+        try await onCompute { Self.free(try Self.open(path: path)) }
+    }
+
     /// Stops accepting jobs, cancels queued ones (their callers get CancellationError), waits for
     /// the load or run in flight (a running C call cannot be canceled), then frees both sessions
     /// and the model. Safe to call more than once.

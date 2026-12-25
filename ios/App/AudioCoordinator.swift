@@ -26,6 +26,9 @@ final class AudioCoordinator {
     /// across an audio session deactivation can hold the old hardware format, and its tap then
     /// fails (or the converter gets buffers of a format it was not made for).
     private var engine = AVAudioEngine()
+    /// True once `engine.inputNode` was touched. Reading inputNode makes the engine's AURemoteIO,
+    /// so an engine nobody used is dropped without touching it (see acquire).
+    private var engineUsed = false
     private let sinks = SinkList()
     private var owners: Set<Owner> = []
     private var notetakerSinkID: UUID?
@@ -74,9 +77,15 @@ final class AudioCoordinator {
             // A stopped engine can hold the format of an old route; installTap on it raises an
             // Objective-C exception that Swift cannot catch (TF build 2 crash, Notetaker start
             // with the listening session open). Always start from a fresh engine.
-            engine.inputNode.removeTap(onBus: 0)
-            engine = AVAudioEngine()
+            //
+            // Order matters (sim crash, AURemoteIO "RPC timeout. Apparently deadlocked"): the
+            // session is set to playAndRecord and made active BEFORE any engine makes its IO unit.
+            // Reading inputNode of the launch-time engine made an AURemoteIO against the idle
+            // session (err -10851, 0 Hz), which started the default output; activating input then
+            // rebuilt that device under it and the next AURemoteIO deadlocked on the main thread.
+            dropEngine()
             try activateSession()
+            engine = AVAudioEngine()
             try startEngine()
         }
         owners.insert(owner)
@@ -86,8 +95,7 @@ final class AudioCoordinator {
     func release(_ owner: Owner) {
         owners.remove(owner)
         guard owners.isEmpty else { return }
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        dropEngine()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
@@ -133,8 +141,17 @@ final class AudioCoordinator {
         try session.setActive(true)
     }
 
+    /// Stops the engine and removes its tap, without making an IO unit for an engine never used.
+    private func dropEngine() {
+        guard engineUsed else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        engineUsed = false
+    }
+
     private func startEngine() throws {
         if engine.isRunning { return }
+        engineUsed = true
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         let route = AVAudioSession.sharedInstance().currentRoute.inputs.map { "\($0.portType.rawValue)" }.joined(separator: ",")
@@ -156,11 +173,10 @@ final class AudioCoordinator {
 
     private func restart(freshEngine: Bool) {
         guard !owners.isEmpty else { return }
-        engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
-        if freshEngine { engine = AVAudioEngine() }
+        if freshEngine { dropEngine() } else { engine.stop(); engine.inputNode.removeTap(onBus: 0) }
         do {
             try activateSession()
+            if freshEngine { engine = AVAudioEngine() }
             try startEngine()
         } catch {
             NSLog("CallScribe: audio restart failed: \(error.localizedDescription)")

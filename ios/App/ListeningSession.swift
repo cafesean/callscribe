@@ -17,6 +17,7 @@ final class ListeningSession: ObservableObject {
     @Published private(set) var state: ListeningState {
         didSet {
             DictationSignal.transition(from: oldValue.recordingSeq != nil, to: state.recordingSeq != nil)
+            DictationSignal.sessionTransition(from: oldValue.active, to: state.active)
         }
     }
 
@@ -31,6 +32,7 @@ final class ListeningSession: ObservableObject {
     private var endTimer: Timer?
     private let defaults: UserDefaults
     private let testAudio = TestAudio.fromLaunchArguments()
+    private var sessionQueryToken: DarwinNotifier.Token?
 
     init(defaults: UserDefaults = AppGroup.defaults) {
         self.defaults = defaults
@@ -43,6 +45,12 @@ final class ListeningSession: ObservableObject {
         state = saved
         audio.onInterruptionBegan.append { [weak self] in
             if self?.isRecording == true { self?.cancelDictation() }
+        }
+        // HyprMux asks (on launch / foreground) whether a session is on: answer with the current state.
+        sessionQueryToken = DarwinNotifier.shared.observe(DictationSignal.sessionQuery) {
+            Task { @MainActor in
+                DictationSignal.post(ListeningSession.shared.state.active ? DictationSignal.sessionOn : DictationSignal.sessionOff)
+            }
         }
         audio.onLost.append { [weak self] in
             guard let self, self.isLive else { return }

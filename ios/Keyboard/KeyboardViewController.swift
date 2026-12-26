@@ -143,8 +143,17 @@ final class KeyboardModel: ObservableObject {
         do {
             switch action {
             case .openAppToStartSession:
-                if controller?.openApp(KeyboardLinkClient.startSessionURL) != true {
-                    show("Open HyprVox and turn on the listening session")
+                // Auto-return: ask which app this keyboard types in; HyprMux answers when in front, and HyprVox then
+                // switches straight back to it after starting the session.
+                let answered = HostAnswer()
+                let token = DarwinNotifier.shared.observe(HostReturn.hyprmux) { answered.app = "hyprmux" }
+                DictationSignal.post(HostReturn.query)
+                DispatchQueue.main.asyncAfter(deadline: .now() + HostReturn.waitSeconds) { [weak self] in
+                    DarwinNotifier.shared.remove(token)
+                    let url = KeyboardLinkClient.startSessionURL(returnTo: answered.app)
+                    if self?.controller?.openApp(url) != true {
+                        self?.show("Open HyprVox and turn on the listening session")
+                    }
                 }
             case .start(let mode):
                 levels = []
@@ -250,4 +259,9 @@ final class KeyboardModel: ObservableObject {
     func handleInputModeList(from view: UIView, with event: UIEvent) {
         controller?.handleInputModeList(from: view, with: event)
     }
+}
+
+/// The host query's answer, written by the Darwin callback (main run loop) and read after the wait on main.
+private final class HostAnswer: @unchecked Sendable {
+    var app: String?
 }

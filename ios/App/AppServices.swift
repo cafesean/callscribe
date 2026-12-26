@@ -70,8 +70,16 @@ final class AppServices: ObservableObject {
         switch route {
         case "start-session", "session/start":
             start()
+            let back = HostReturn.returnApp(in: url).flatMap(HostReturn.backURL)
             Task {
-                if await self.startSessionNow(length: self.sessionLength) { self.showGoBack() }
+                guard await self.startSessionNow(length: self.sessionLength) else { return }
+                // Auto-return (Sean 2026-12-26): the keyboard's app answered the host query: switch back to it at once.
+                if let back {
+                    NSLog("CallScribe: auto-return to \(back.scheme ?? "?")")
+                    UIApplication.shared.open(back) { ok in if !ok { Task { @MainActor in self.showGoBack() } } }
+                } else {
+                    self.showGoBack()
+                }
             }
         default:
             break

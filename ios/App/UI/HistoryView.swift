@@ -2,7 +2,7 @@ import CallScribeKit
 import SwiftUI
 import UIKit
 
-/// History (IOS-06): every dictation, newest first. Tap copies, swipe deletes, search, Clear all.
+/// History (IOS-06): every dictation, newest first. The copy icon copies, swipe deletes, search, Clear all.
 @MainActor
 final class HistoryModel: ObservableObject {
     @Published private(set) var entries: [DictationEntry] = []
@@ -45,8 +45,7 @@ struct HistoryView: View {
             let rows = model.rows(query)
             List {
                 ForEach(rows) { entry in
-                    Button { copy(entry) } label: { HistoryRow(entry: entry, copied: copied == entry.id) }
-                        .buttonStyle(.plain)
+                    HistoryRow(entry: entry, copied: copied == entry.id) { copy(entry) }
                         .swipeActions(edge: .trailing) {
                             Button("Delete", role: .destructive) { model.delete(entry.id) }
                         }
@@ -113,6 +112,9 @@ struct HistoryRow: View {
 
     let entry: DictationEntry
     let copied: Bool
+    /// Sean 2026-12-26: "we should just show a copy icon and then user taps it ... we don't need to move the entire block
+    /// of text". The icon is always there in a fixed frame; a copy swaps it for a checkmark in place (no layout change).
+    let onCopy: () -> Void
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
@@ -127,11 +129,17 @@ struct HistoryRow: View {
                     .accessibilityIdentifier("row.text")
             }
             Spacer(minLength: 8)
-            if copied {
-                Label("Copied", systemImage: "checkmark").font(.footnote).foregroundStyle(.green).transition(.opacity)
+            Button(action: onCopy) {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .font(.body)
+                    .foregroundStyle(copied ? Color.green : Color.secondary)
+                    .frame(width: 32, height: 32)
+                    .contentTransition(.symbolEffect(.replace))
             }
+            .buttonStyle(.borderless)
+            .disabled(entry.text.isEmpty)
+            .accessibilityIdentifier("row.copy")
+            .accessibilityLabel(copied ? "Copied" : "Copy")
         }
-        .contentShape(Rectangle())
-        .accessibilityHint("Copies the text")
     }
 }

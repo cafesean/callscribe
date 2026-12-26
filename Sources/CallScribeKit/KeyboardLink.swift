@@ -303,6 +303,12 @@ public final class KeyboardLinkClient: @unchecked Sendable {
 
     /// Opens the app to start a listening session (the keyboard opens it through its responder chain).
     public static let startSessionURL = URL(string: "callscribe://start-session")!
+    /// Auto-return (Sean 2026-12-26: "really inconvenient to need to jump back over to HyprVox"): the same start with the
+    /// app the keyboard types in, when that app answered the host query (only HyprMux answers today).
+    public static func startSessionURL(returnTo app: String?) -> URL {
+        guard let app, HostReturn.backURL(app) != nil else { return startSessionURL }
+        return URL(string: "callscribe://start-session?return=\(app)")!
+    }
 
     public init(files: LinkFiles = LinkFiles(), defaults: UserDefaults = AppGroup.defaults) {
         self.files = files

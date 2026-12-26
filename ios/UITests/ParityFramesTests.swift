@@ -97,9 +97,10 @@ final class ParityFramesTests: XCTestCase {
         let on = app.staticTexts["dict.sessionText"].label
         log("Dictation: session switch on", (sw.value as? String) == "1" && on.hasPrefix("On"), on)
         // copy from the Dictation tab
-        let row = app.staticTexts.matching(identifier: "row.text").firstMatch
-        if row.exists { row.tap(); sleep(1) }
-        log("Dictation: tap row copies (Copied shows)", app.staticTexts["Copied"].exists || app.images["checkmark"].exists || app.buttons.matching(NSPredicate(format: "label CONTAINS 'Copied'")).count > 0 || app.otherElements.matching(NSPredicate(format: "label CONTAINS 'Copied'")).count > 0)
+        // Sean 2026-12-26: copy is the row's copy icon; it turns into a checkmark in place (the text never moves).
+        let copyBtn = app.buttons.matching(identifier: "row.copy").firstMatch
+        if copyBtn.exists { copyBtn.tap(); sleep(1) }
+        log("Dictation: copy icon copies (icon shows Copied)", app.buttons.matching(NSPredicate(format: "identifier == 'row.copy' AND label == 'Copied'")).count > 0)
         let shown = app.staticTexts.matching(identifier: "row.text").count
         log("Dictation: the newest 3 dictations show (as mocked, no See all)", shown == 3 && !app.buttons["See all"].exists, "rows \(shown)")
         app.terminate()
@@ -122,8 +123,10 @@ final class ParityFramesTests: XCTestCase {
         // copy
         let texts = app.staticTexts.matching(identifier: "row.text")
         let n0 = texts.count
-        texts.element(boundBy: 0).tap(); sleep(1)
-        log("History: tap row copies (Copied shows)", app.staticTexts["Copied"].exists, "rows \(n0)")
+        let frameBefore = texts.element(boundBy: 0).frame
+        app.buttons.matching(identifier: "row.copy").element(boundBy: 0).tap(); sleep(1)
+        log("History: copy icon copies (icon shows Copied)", app.buttons.matching(NSPredicate(format: "identifier == 'row.copy' AND label == 'Copied'")).count > 0, "rows \(n0)")
+        log("History: the text does not move on copy", texts.element(boundBy: 0).frame == frameBefore)
         // search
         let search = app.searchFields.firstMatch
         if search.exists {

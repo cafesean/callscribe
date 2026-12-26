@@ -54,8 +54,7 @@ struct DictationHomeView: View {
                         Text("Your dictations show here.").foregroundStyle(.secondary)
                     } else {
                         ForEach(recent) { entry in
-                            Button { copy(entry) } label: { HistoryRow(entry: entry, copied: copied == entry.id) }
-                                .buttonStyle(.plain)
+                            HistoryRow(entry: entry, copied: copied == entry.id) { copy(entry) }
                         }
                     }
                 } header: {
@@ -71,7 +70,12 @@ struct DictationHomeView: View {
 
     private func copy(_ entry: DictationEntry) {
         UIPasteboard.general.string = entry.text
-        copied = entry.id
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        withAnimation { copied = entry.id }
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            withAnimation { if copied == entry.id { copied = nil } }
+        }
     }
 
     /// The keyboard shows in the system keyboard list once the user added it.
